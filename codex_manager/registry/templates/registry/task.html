@@ -1,0 +1,44 @@
+{% extends 'registry/base.html' %}
+{% block title %}
+  Task
+{% endblock %}
+{% block nav_tasks %}
+  aria-current="page"
+{% endblock %}
+{% block content %}
+  <a class="back" href="{% url 'tasks' %}">← Tasks</a>
+  <div class="page-header row spread">
+    <div>
+      <h1>{{ job.get_kind_display }}</h1><p class="sub"><a href="{% url 'project' job.project.slug %}">{{ job.project.name }}</a> · {{ job.id }}</p>
+    </div>
+    <span class="status">{{ job.get_state_display }}</span>
+  </div>
+  <div class="project-panel stack">
+    <div class="row">
+      <a class="control" href="{% url 'task' job.id %}">Refresh status</a>{% if can_retry %}
+      <form method="post" action="{% url 'task-retry' job.id %}">
+        {% csrf_token %}<button class="control primary" type="submit">Retry task</button>
+      </form>
+      {% endif %}
+    </div>
+    {% if job.is_pending %}<p class="sub">Refresh to check the latest status.</p>{% endif %}{% if job.error %}
+    <div class="notice danger">
+      <strong>Task error</strong><p>{{ job.error }}</p>
+    </div>
+    {% endif %}
+    <section class="section">
+      <h2>Activity</h2>
+      <ul class="items task-list">
+        {% for event in events %}
+        <li>
+          <span>{{ event.label }}</span><span class="sub compact">{{ event.created_at }}</span>
+        </li>
+        {% empty %}
+        <li class="sub">
+          No activity yet.
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+  </div>
+{% endblock %}

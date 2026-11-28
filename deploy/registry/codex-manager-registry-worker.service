@@ -1,0 +1,16 @@
+[Unit]
+Description=Codex Manager project task worker
+
+[Service]
+User=codex-manager-worker
+Group=codex-manager-registry
+WorkingDirectory=/opt/codex-manager-registry
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -B -m django run_jobs --settings=codex_manager.registry.settings
+UMask=0007
+PrivateTmp=yes
+ProtectHome=yes
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

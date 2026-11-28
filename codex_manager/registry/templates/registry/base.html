@@ -1,0 +1,30 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Codex Manager{% endblock %} · Codex Manager</title>
+  <link rel="stylesheet" href="{% static 'registry/registry.css' %}">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="window{% if not user.is_authenticated or request.resolver_match.url_name == 'login' %} unauthenticated{% endif %}">
+  {% if user.is_authenticated and request.resolver_match.url_name != 'login' %}<aside class="sidebar">
+    <a class="wordmark" href="{% url 'projects' %}"><span class="brandmark" aria-hidden="true"></span>Codex Manager</a>
+    <nav class="side-links" aria-label="Main navigation">
+      <a class="nav-item" href="{% url 'projects' %}" {% block nav_projects %}{% endblock %}>Projects</a>
+      <a class="nav-item" href="{% url 'tasks' %}" {% block nav_tasks %}{% endblock %}>Tasks</a>
+      <span class="nav-label">Settings</span>
+      <a class="nav-item" href="{% url 'connections' %}" {% block nav_connections %}{% endblock %}>Connections</a>
+    </nav>
+  </aside>{% endif %}
+  <div class="work">
+    {% if user.is_authenticated and request.resolver_match.url_name != 'login' %}<header class="bar"><span class="sub">Workspace</span><form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="text-button" type="submit">Sign out</button></form></header>{% endif %}
+    <main class="page" id="main">
+      {% if messages %}<div class="messages" aria-live="polite">{% for message in messages %}<div class="notice">{{ message }}</div>{% endfor %}</div>{% endif %}
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</div>
+</body>
+</html>

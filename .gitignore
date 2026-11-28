@@ -5,3 +5,5 @@ dist/
 .env
 *.sqlite
 *.sqlite-*
+*.sqlite3
+*.sqlite3-*

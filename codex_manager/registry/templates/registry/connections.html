@@ -1,0 +1,26 @@
+{% extends 'registry/base.html' %}
+{% block title %}
+  Connections
+{% endblock %}
+{% block nav_connections %}
+  aria-current="page"
+{% endblock %}
+{% block content %}
+  <div class="page-header">
+    <h1>Connections</h1><p class="sub">Manage integrations for your workspace.</p>
+  </div>
+  <ul class="items resource-list">
+    <li>
+      <div class="resource-name">
+        <strong>GitHub</strong><span class="sub">Repository connection is not available yet.</span>
+      </div>
+      <span class="status">Unavailable</span>
+    </li>
+    <li>
+      <div class="resource-name">
+        <strong>Obsidian</strong><span class="sub">Notes connection is not available yet.</span>
+      </div>
+      <span class="status">Unavailable</span>
+    </li>
+  </ul>
+{% endblock %}

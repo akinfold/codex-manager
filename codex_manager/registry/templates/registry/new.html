@@ -1,0 +1,37 @@
+{% extends 'registry/base.html' %}
+{% block title %}
+  New project
+{% endblock %}
+{% block nav_projects %}
+  aria-current="page"
+{% endblock %}
+{% block content %}
+  <div class="form-panel stack">
+    <div>
+      <a class="back" href="{% url 'projects' %}">← Projects</a><h1>New project</h1><p class="sub">Set up a project and its resources.</p>
+    </div>
+    <form method="post" class="stack">
+      {% csrf_token %}{% if form.non_field_errors %}
+      <div class="form-errors" role="alert">
+        {{ form.non_field_errors }}
+      </div>
+      {% endif %}
+{% for field in form %}{% if field.is_hidden %}{{ field }}{% if field.errors %}
+      <div class="form-errors">
+        {{ field.errors }}
+      </div>
+      {% endif %}{% else %}
+      <div class="field">
+        <label for="{{ field.id_for_label }}">{{ field.label }}{% if not field.field.required %} <span class="sub">(optional)</span>{% endif %}</label>{{ field }}{% if field.name == 'github_repositories' %}<p class="help">One repository per line, in organization/name format.</p>{% elif field.name == 'notes_folder' %}<p class="help">A relative path to the notes folder.</p>{% elif field.name == 'slug' %}<p class="help">Leave blank to generate one from the project name.</p>{% elif field.help_text %}<p class="help">{{ field.help_text }}</p>{% endif %}{% if field.errors %}
+        <div class="form-errors">
+          {{ field.errors }}
+        </div>
+        {% endif %}
+      </div>
+      {% endif %}{% endfor %}
+      <div class="row form-footer">
+        <button class="control primary" type="submit">Create project</button><a class="control" href="{% url 'projects' %}">Cancel</a>
+      </div>
+    </form>
+  </div>
+{% endblock %}

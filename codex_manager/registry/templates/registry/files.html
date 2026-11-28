@@ -1,0 +1,31 @@
+{% extends 'registry/base.html' %}
+{% block title %}
+  Files · {{ project.name }}
+{% endblock %}
+{% block nav_projects %}
+  aria-current="page"
+{% endblock %}
+{% block content %}
+  <a class="back" href="{% url 'project' project.slug %}">← {{ project.name }}</a>
+  <div class="page-header">
+    <h1>Files</h1><p class="sub">{{ project.name }}{% if current_path %} / {{ current_path }}{% endif %}</p>
+  </div>
+  <nav class="tabs" aria-label="Project navigation">
+    <a href="{% url 'project' project.slug %}">Overview</a><a href="{% url 'project-files' project.slug %}" aria-current="page">Files</a><a href="{% url 'project-assets' project.slug %}">Assets</a>
+  </nav>
+  {% if parent_path != None %}<p><a href="{% url 'project-files' project.slug %}?path={{ parent_path|urlencode }}">← Parent folder</a></p>{% endif %}
+  <ul class="items resource-list">
+    {% for entry in entries %}
+    <li>
+      <div class="resource-name">
+        {% if entry.kind == 'folder' %}<a href="{% url 'project-files' project.slug %}?path={{ entry.path|urlencode }}">{{ entry.name }}</a><span class="sub">Folder</span>{% elif entry.kind == 'file' %}<span>{{ entry.name }}</span><span class="sub">File</span>{% elif entry.kind == 'link' %}<span>{{ entry.name }}</span><span class="sub">Link{% if entry.target %} → {{ entry.target }}{% endif %}</span>{% else %}<span>{{ entry.name }}</span><span class="sub">Unavailable</span>{% endif %}
+      </div>
+      {% if entry.kind == 'file' %}<a class="control" href="{% url 'project-download' project.slug %}?path={{ entry.path|urlencode }}">Download<span class="sr-only"> {{ entry.name }}</span></a>{% endif %}
+    </li>
+    {% empty %}
+    <li class="sub">
+      This folder is empty.
+    </li>
+    {% endfor %}
+  </ul>
+{% endblock %}

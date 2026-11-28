@@ -1,0 +1,186 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
+from django.test import Client, TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from . import operations
+from .models import Event, Job, Project
+
+
+@override_settings(
+    SECURE_SSL_REDIRECT=False, ALLOWED_HOSTS=["testserver"],
+    PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"],
+)
+class RegistryTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        users = get_user_model().objects
+        cls.owner = users.create_user("project-owner")
+        cls.other = users.create_user("another-owner")
+        cls.operator = users.create_user("diagnostics", is_staff=True)
+        cls.staff = users.create_user("ordinary-staff", is_staff=True)
+        permissions = Permission.objects.filter(content_type__app_label="registry")
+        for owner in (cls.owner, cls.other):
+            owner.user_permissions.add(permissions.get(codename="manage_projects"))
+        cls.operator.user_permissions.add(
+            *permissions.filter(codename__in=["view_operations", "view_project"]),
+        )
+
+    def setUp(self):
+        self.client.force_login(self.owner)
+        self.data = {
+            "name": "Example project", "slug": "new", "idempotency_key": uuid4(),
+            "github_repositories": "example-org/example-repo\nExample-Org/example-repo",
+            "notes_folder": "Projects/Example", "notes_access": "read",
+        }
+
+    def create_project(self):
+        response = self.client.post(reverse("project-new"), self.data)
+        project = Project.objects.get(owner=self.owner)
+        task = project.jobs.get()
+        self.assertRedirects(response, reverse("task", args=[task.id]))
+        return project, task
+
+    def mark_ready(self):
+        project, _ = self.create_project()
+        operations.finish_job(operations.claim_job())
+        project.refresh_from_db()
+        return project
+
+    def test_create_tracks_one_task_and_retains_source_selections(self):
+        self.assertContains(self.client.get(reverse("project-new")), 'lang="en"')
+        project, task = self.create_project()
+        duplicate = self.client.post(reverse("project-new"), self.data)
+        self.assertRedirects(duplicate, reverse("task", args=[task.id]))
+        self.assertEqual(Project.objects.count(), 1)
+        self.assertEqual(Job.objects.count(), 1)
+        self.assertEqual(project.github_repositories, ["example-org/example-repo"])
+        self.assertEqual(project.notes_folder, "Projects/Example")
+        self.assertEqual(project.notes_access, "read")
+        detail = self.client.get(reverse("project", args=[project.slug]))
+        self.assertContains(detail, "Example project")
+        self.assertContains(detail, "example-org/example-repo")
+
+    def test_source_paths_are_validated(self):
+        response = self.client.post(reverse("project-new"), {
+            **self.data, "github_repositories": "https://example.org/owner/repo", "notes_folder": "../outside",
+        })
+        self.assertContains(response, "Enter each repository as owner/repository.")
+        self.assertContains(response, "Enter a folder path relative to the vault.")
+        self.assertFalse(Project.objects.exists())
+
+    def test_archive_waits_for_tasks_and_is_reversible(self):
+        project, _ = self.create_project()
+        archive = reverse("project-archive", args=[project.slug])
+        self.assertEqual(self.client.get(archive).status_code, 405)
+        self.assertEqual(self.client.post(archive).status_code, 409)
+        operations.finish_job(operations.claim_job())
+        detail = reverse("project", args=[project.slug])
+        self.assertRedirects(self.client.post(archive), detail)
+        self.assertRedirects(self.client.post(archive), detail)
+        self.assertEqual(Event.objects.filter(label="Project archived").count(), 1)
+        self.assertNotContains(self.client.get(reverse("projects")), project.name)
+        self.assertContains(self.client.get(reverse("projects"), {"tab": "archived"}), project.name)
+        self.assertRedirects(self.client.post(reverse("project-restore", args=[project.slug])), detail)
+        self.assertContains(self.client.get(reverse("projects")), project.name)
+
+    def test_expired_claim_can_resume_but_cannot_finish_twice(self):
+        project, task = self.create_project()
+        first_claim = operations.claim_job()
+        self.assertIsNone(operations.claim_job())
+        Job.objects.filter(id=task.id).update(lease_until=timezone.now())
+        second_claim = operations.claim_job()
+        self.assertEqual(first_claim.id, second_claim.id)
+        self.assertEqual(second_claim.attempts, 2)
+        operations.finish_job(first_claim, "An old attempt failed.")
+        project.refresh_from_db()
+        self.assertEqual(project.state, Project.State.PREPARING)
+        operations.finish_job(second_claim)
+        project.refresh_from_db()
+        self.assertEqual(project.state, Project.State.READY)
+        self.assertEqual(Event.objects.filter(label="Task resumed after interruption").count(), 1)
+
+    def test_owner_and_diagnostics_permissions(self):
+        project, task = self.create_project()
+        self.assertRedirects(
+            self.client.get(reverse("admin:index")), "/admin/login/?next=/admin/",
+            fetch_redirect_response=False,
+        )
+        self.client.force_login(self.other)
+        for route, arg in (("project", project.slug), ("project-files", project.slug), ("task", task.id)):
+            with self.subTest(route=route):
+                self.assertEqual(self.client.get(reverse(route, args=[arg])).status_code, 404)
+        self.assertEqual(self.client.post(reverse("project-archive", args=[project.slug])).status_code, 404)
+        self.client.force_login(self.staff)
+        self.assertEqual(self.client.get(reverse("admin:index")).status_code, 302)
+        self.client.force_login(self.operator)
+        self.assertContains(self.client.get(reverse("admin:index")), "Registry diagnostics")
+        self.assertEqual(self.client.get(reverse("projects")).status_code, 403)
+        admin_change = reverse("admin:registry_project_change", args=[project.id])
+        self.assertEqual(self.client.get(admin_change).status_code, 200)
+        self.assertEqual(self.client.post(admin_change, {"state": "archived"}).status_code, 403)
+
+    def test_diagnostics_login_rejects_staff_without_permission(self):
+        self.client.logout()
+        self.staff.set_password("test-staff-password")
+        self.staff.save(update_fields=["password"])
+        response = self.client.post(reverse("admin:login"), {
+            "username": self.staff.username,
+            "password": "test-staff-password",
+            "next": reverse("admin:index"),
+        })
+        self.assertContains(response, "staff account")
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_writes_require_csrf_tokens(self):
+        project = self.mark_ready()
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.owner)
+        response = client.get(reverse("project", args=[project.slug]))
+        token = response.cookies["csrftoken"].value
+        archive = reverse("project-archive", args=[project.slug])
+        self.assertContains(client.post(archive), "Form expired", status_code=403)
+        self.assertEqual(client.post(archive, {"csrfmiddlewaretoken": token}).status_code, 302)
+
+    def test_files_reject_links_and_preserve_downloads_on_archive(self):
+        project = self.mark_ready()
+        with TemporaryDirectory() as directory, override_settings(PROJECTS_DIR=Path(directory)):
+            base = Path(directory)
+            repos = base / project.slug / "repos"
+            repos.mkdir(parents=True)
+            note = repos / "sample.txt"
+            note.write_bytes(b"test content\n")
+            (repos / "alias").symlink_to(note)
+            (repos / "outside").symlink_to(base, target_is_directory=True)
+            browse = reverse("project-files", args=[project.slug])
+            download = reverse("project-download", args=[project.slug])
+            self.assertContains(self.client.get(browse, {"path": "repos"}), "sample.txt")
+            for path in ("repos/alias", "repos/outside/new/repos/sample.txt", "../new/repos/sample.txt"):
+                with self.subTest(path=path):
+                    self.assertEqual(self.client.get(download, {"path": path}).status_code, 404)
+            self.client.post(reverse("project-archive", args=[project.slug]))
+            response = self.client.get(download, {"path": "repos/sample.txt"})
+            self.assertEqual(b"".join(response.streaming_content), b"test content\n")
+            response.close()
+
+    def test_cleanup_rejects_stale_preview_and_deduplicates_a_submission(self):
+        project = self.mark_ready()
+        with TemporaryDirectory() as directory, override_settings(PROJECTS_DIR=Path(directory)):
+            assets = Path(directory) / project.slug / "assets"
+            assets.mkdir(parents=True)
+            artifact = assets / "temporary.txt"
+            artifact.write_text("draft")
+            url = reverse("project-assets", args=[project.slug])
+            preview = self.client.get(url).context["fingerprint"]
+            artifact.write_text("changed")
+            self.assertContains(self.client.post(url, {"fingerprint": preview}), "Assets changed", status_code=409)
+            fresh = self.client.get(url).context["fingerprint"]
+            self.assertEqual(self.client.post(url, {"fingerprint": fresh}).status_code, 302)
+            assets.rename(assets.with_name("detached"))
+            self.assertEqual(self.client.post(url, {"fingerprint": fresh}).status_code, 302)
+            self.assertEqual(project.jobs.filter(kind=Job.Kind.CLEAN_ASSETS).count(), 1)

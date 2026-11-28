@@ -5,14 +5,17 @@
 
 Codex Manager is a self-hosted tool for managing projects on a remote Codex host.
 
-The current pilot lets you continue an existing Codex chat from a browser. It
-sends a predefined prompt to the configured chat and shows whether the turn
+The project registry lets owners create and archive remote workspaces, track
+tasks and download files. [Install the registry from source](deploy/registry/README.md).
+
+The Debian package ships the continuation pilot. Its browser form sends a
+predefined prompt to an existing Codex chat and shows whether the turn
 completed or needs your attention.
 
 [Download a release](https://github.com/akinfold/codex-manager/releases) ·
 [Configure the service](packaging/README.Debian)
 
-## How it works
+## How the continuation pilot works
 
 ```mermaid
 flowchart LR
@@ -31,7 +34,7 @@ blocks new submissions until the operator reconciles the outcome against the
 thread history. The form reports pending approval requests for the operator
 to inspect in Codex.
 
-## Install on Ubuntu 26.04 LTS
+## Install the continuation pilot on Ubuntu 26.04 LTS
 
 Enable Ubuntu's `universe` repository for the `python3-websockets` dependency.
 Download the `.deb` and `SHA256SUMS` from the same [release](https://github.com/akinfold/codex-manager/releases)
@@ -48,13 +51,18 @@ installed at `/usr/share/doc/codex-manager/README.Debian`.
 
 ## Develop
 
-On Ubuntu 26.04 LTS, install the test dependency and build with the system
-Python and Debian package tools.
+On Ubuntu 26.04 LTS, run the pilot and registry tests with the system Python.
 
 ```sh
-sudo apt install python3-websockets
+sudo apt install libjs-jquery python3-django python3-websockets python3-whitenoise
+export CODEX_MANAGER_STATE_DIR=$(mktemp -d)
+python3 -c 'import secrets; print(secrets.token_urlsafe(64))' > "$CODEX_MANAGER_STATE_DIR/django-key"
 python3 -B -m unittest discover -s tests
+python3 -B -m django collectstatic --noinput --settings=codex_manager.registry.settings
+python3 -B -m django test codex_manager.registry --settings=codex_manager.registry.settings
 ./packaging/build-deb dist
+rm -rf -- "$CODEX_MANAGER_STATE_DIR"
+unset CODEX_MANAGER_STATE_DIR
 ```
 
 GitHub Actions runs the tests, builds the Debian package, and checks that

@@ -1,0 +1,29 @@
+{% extends 'registry/base.html' %}
+{% block title %}
+  Sign in
+{% endblock %}
+{% block content %}
+  <div class="auth-panel stack">
+    <div>
+      <h1>Sign in</h1><p class="sub">Sign in to Codex Manager.</p>
+    </div>
+    <form method="post" class="stack">
+      {% csrf_token %}{% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+{% if form.non_field_errors %}
+      <div class="form-errors" role="alert">
+        {{ form.non_field_errors }}
+      </div>
+      {% endif %}
+{% for field in form %}
+      <div class="field">
+        <label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.errors %}
+        <div class="form-errors">
+          {{ field.errors }}
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+<button class="control primary" type="submit">Sign in</button>
+    </form>
+  </div>
+{% endblock %}

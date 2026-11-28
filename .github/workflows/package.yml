@@ -22,13 +22,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install test dependency
+      - name: Install test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3-websockets
+          sudo apt-get install -y --no-install-recommends libjs-jquery python3-django python3-websockets python3-whitenoise
 
       - name: Run unit tests
         run: /usr/bin/python3 -B -m unittest discover -s tests
+
+      - name: Test project registry
+        shell: bash
+        run: |
+          export CODEX_MANAGER_STATE_DIR=$(mktemp -d)
+          trap 'rm -rf -- "$CODEX_MANAGER_STATE_DIR"' EXIT
+          /usr/bin/python3 -c 'import secrets; print(secrets.token_urlsafe(64))' > "$CODEX_MANAGER_STATE_DIR/django-key"
+          /usr/bin/python3 -B -m django collectstatic --noinput --settings=codex_manager.registry.settings
+          /usr/bin/python3 -B -m django check --deploy --fail-level WARNING --settings=codex_manager.registry.settings
+          /usr/bin/python3 -B -m django makemigrations --check --dry-run --settings=codex_manager.registry.settings
+          /usr/bin/python3 -B -m django test codex_manager.registry --settings=codex_manager.registry.settings
 
       - name: Build and validate package
         shell: bash

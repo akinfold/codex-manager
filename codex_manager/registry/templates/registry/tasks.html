@@ -1,0 +1,32 @@
+{% extends 'registry/base.html' %}
+{% block title %}
+  Tasks
+{% endblock %}
+{% block nav_tasks %}
+  aria-current="page"
+{% endblock %}
+{% block content %}
+  <div class="page-header">
+    <h1>Tasks</h1><p class="sub">Track project operations and their results.</p>
+  </div>
+  <ul class="items task-list">
+    {% for job in jobs %}
+    <li>
+      <div class="row spread">
+        <div>
+          <a href="{% url 'task' job.id %}">{{ job.get_kind_display }}</a>
+          <div class="sub compact">
+            {{ job.project.name }} · Updated {{ job.updated_at }}
+          </div>
+        </div>
+        <span class="status">{{ job.get_state_display }}</span>
+      </div>
+      {% if job.error %}<p class="danger">{{ job.error }}</p>{% endif %}
+    </li>
+    {% empty %}
+    <li class="sub">
+      No tasks yet.
+    </li>
+    {% endfor %}
+  </ul>
+{% endblock %}

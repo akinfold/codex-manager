@@ -1,0 +1,9 @@
+{% extends 'registry/base.html' %}
+{% block title %}
+  {{ title }}
+{% endblock %}
+{% block content %}
+  <div class="project-panel stack">
+    <h1>{{ title }}</h1><p class="sub">{{ detail }}</p>{% if user.is_authenticated %}<p><a class="control" href="{% url 'projects' %}">Back to projects</a></p>{% endif %}
+  </div>
+{% endblock %}

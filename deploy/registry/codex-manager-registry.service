@@ -1,0 +1,21 @@
+[Unit]
+Description=Codex Manager project registry
+After=network.target
+
+[Service]
+User=codex-manager-registry
+Group=codex-manager-registry
+WorkingDirectory=/opt/codex-manager-registry
+Environment=CODEX_MANAGER_LOOPBACK_HTTP=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/gunicorn --bind=127.0.0.1:8766 --workers=2 codex_manager.registry.wsgi:application
+UMask=0007
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/codex-manager-registry
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

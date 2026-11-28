@@ -1,0 +1,37 @@
+{% extends 'registry/base.html' %}
+{% block title %}
+  Assets · {{ project.name }}
+{% endblock %}
+{% block nav_projects %}
+  aria-current="page"
+{% endblock %}
+{% block content %}
+  <a class="back" href="{% url 'project' project.slug %}">← {{ project.name }}</a>
+  <div class="page-header">
+    <h1>Assets</h1><p class="sub">Review project assets before cleanup.</p>
+  </div>
+  <nav class="tabs" aria-label="Project navigation">
+    <a href="{% url 'project' project.slug %}">Overview</a><a href="{% url 'project-files' project.slug %}">Files</a><a href="{% url 'project-assets' project.slug %}" aria-current="page">Assets</a>
+  </nav>
+  <div class="project-panel stack">
+    <section class="section">
+      <h2>Cleanup preview</h2><p class="sub">Cleanup removes these entries and the contents of their folders.</p>
+      <ul class="items">
+        {% for name in asset_names %}
+        <li>
+          <code>{{ name }}</code>
+        </li>
+        {% empty %}
+        <li class="sub">
+          No assets to clean up.
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% if allow_cleanup %}
+    <form method="post">
+      {% csrf_token %}<input type="hidden" name="fingerprint" value="{{ fingerprint }}"><button class="control" type="submit">Clean up assets</button>
+    </form>
+    {% endif %}
+  </div>
+{% endblock %}

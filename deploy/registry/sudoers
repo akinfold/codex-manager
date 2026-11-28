@@ -1,0 +1,1 @@
+codex-manager-worker ALL=(root) NOPASSWD: /opt/codex-manager-registry/codex_manager/registry/system_helper.py

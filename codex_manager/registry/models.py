@@ -1,0 +1,94 @@
+import uuid
+
+from django.conf import settings
+from django.db import models
+
+
+class Project(models.Model):
+    class State(models.TextChoices):
+        PREPARING = "preparing", "Preparing"
+        READY = "ready", "Ready"
+        FAILED = "failed", "Setup failed"
+        ARCHIVED = "archived", "Archived"
+
+    class NotesAccess(models.TextChoices):
+        NONE = "none", "No access"
+        READ = "read", "Read-only"
+        WRITE = "write", "Read and write"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    request_key = models.UUIDField(editable=False)
+    name = models.CharField(max_length=100)
+    slug = models.SlugField(max_length=48, unique=True)
+    state = models.CharField(max_length=12, choices=State, default=State.PREPARING)
+    github_repositories = models.JSONField(default=list)
+    notes_folder = models.CharField(max_length=240, blank=True)
+    notes_access = models.CharField(max_length=5, choices=NotesAccess, default=NotesAccess.NONE)
+    created_at = models.DateTimeField(auto_now_add=True)
+    archived_at = models.DateTimeField(null=True)
+
+    class Meta:
+        ordering = ["name", "slug"]
+        constraints = [
+            models.UniqueConstraint(fields=["owner", "request_key"], name="unique_create_request"),
+        ]
+        permissions = [
+            ("manage_projects", "Can use the project registry"),
+            ("view_operations", "Can open registry diagnostics"),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class Job(models.Model):
+    class Kind(models.TextChoices):
+        PREPARE = "prepare", "Prepare project"
+        CLEAN_ASSETS = "clean_assets", "Clean assets"
+
+    class State(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        RUNNING = "running", "In progress"
+        COMPLETED = "completed", "Completed"
+        FAILED = "failed", "Failed"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="jobs")
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    kind = models.CharField(max_length=12, choices=Kind)
+    state = models.CharField(max_length=12, choices=State, default=State.QUEUED)
+    fingerprint = models.CharField(max_length=64, blank=True)
+    attempts = models.PositiveIntegerField(default=0)
+    lease_until = models.DateTimeField(null=True)
+    error = models.CharField(max_length=240, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["project", "kind", "fingerprint"], name="unique_project_job"),
+        ]
+        indexes = [models.Index(fields=["state", "lease_until"])]
+
+    @property
+    def is_pending(self):
+        return self.state in {self.State.QUEUED, self.State.RUNNING}
+
+    def __str__(self):
+        return f"{self.project} — {self.get_kind_display()}"
+
+
+class Event(models.Model):
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="events")
+    job = models.ForeignKey(Job, null=True, on_delete=models.PROTECT, related_name="events")
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT)
+    label = models.CharField(max_length=100)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+
+    def __str__(self):
+        return self.label
