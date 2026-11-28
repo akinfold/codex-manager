@@ -44,9 +44,14 @@ jobs:
                   "$GITHUB_REF_NAME" "$version" "$expected_tag" >&2
               exit 1
           fi
-          sha256sum "${package[0]}" > SHA256SUMS
+          # Use a filename GitHub keeps unchanged when it publishes the asset.
+          release_name=$(printf '%s' "${package[0]}" | LC_ALL=C tr -c 'a-zA-Z0-9._-' '.')
+          if [[ "$release_name" != "${package[0]}" ]]; then
+              mv -- "${package[0]}" "$release_name"
+          fi
+          sha256sum "$release_name" > SHA256SUMS
           cd ..
-          bash tests/check-package "dist/${package[0]}"
+          bash tests/check-package "dist/$release_name"
 
       - name: Save package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
