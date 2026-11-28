@@ -3,9 +3,11 @@
 [![Package](https://github.com/akinfold/codex-manager/actions/workflows/package.yml/badge.svg?branch=main)](https://github.com/akinfold/codex-manager/actions/workflows/package.yml)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Codex Manager gives you a browser form for sending a configured prompt to a
-specific chat on an existing remote Codex daemon. The form shows the outcome
-of each submission, including when a request needs your attention.
+Codex Manager is a self-hosted tool for managing projects on a remote Codex host.
+
+The current pilot lets you continue an existing Codex chat from a browser. It
+sends a predefined prompt to the configured chat and shows whether the turn
+completed or needs your attention.
 
 [Download a release](https://github.com/akinfold/codex-manager/releases) ·
 [Configure the service](packaging/README.Debian)
