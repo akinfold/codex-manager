@@ -1,0 +1,12 @@
+Package: codex-manager
+Version: 0.1.0~pilot2
+Architecture: all
+Section: admin
+Priority: optional
+Maintainer: Roman Akinfeev <875413+akinfold@users.noreply.github.com>
+Homepage: https://github.com/akinfold/codex-manager
+Depends: python3 (>= 3.10), python3-websockets (>= 15), systemd
+Description: Fixed-thread continuation pilot for a remote Codex daemon
+ Provides a loopback-only web form and a systemd service template.
+ The form can send a configured prompt to a configured Codex thread
+ through the project user's existing Codex daemon socket.

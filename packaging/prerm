@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = remove ]; then
+    if [ -d /run/systemd/system ]; then
+        systemctl stop 'codex-manager-pilot@*.service'
+    fi
+    systemctl --root=/ disable codex-manager-pilot@.service
+fi

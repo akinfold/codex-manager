@@ -1,0 +1,67 @@
+# Codex Manager
+
+[![Package](https://github.com/akinfold/codex-manager/actions/workflows/package.yml/badge.svg?branch=main)](https://github.com/akinfold/codex-manager/actions/workflows/package.yml)
+[![MIT License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+Codex Manager gives you a browser form for sending a configured prompt to a
+specific chat on an existing remote Codex daemon. The form shows the outcome
+of each submission, including when a request needs your attention.
+
+[Download a release](https://github.com/akinfold/codex-manager/releases) ·
+[Configure the service](packaging/README.Debian)
+
+## How it works
+
+```mermaid
+flowchart LR
+    Browser["Browser"] -->|"SSH local forward"| Form["Continuation form"]
+    Form -->|"Unix socket"| Codex["Codex daemon"]
+    Form -->|"Submission status"| Journal["SQLite journal"]
+```
+
+Each service instance runs as the project account and uses its Codex daemon
+socket. The instance listens on loopback and requires a token. The operator
+sets the thread, working directory, and prompt in a configuration file.
+
+The pilot records each submission before sending a turn. A duplicate
+submission ID cannot start another turn. If delivery is uncertain, the pilot
+blocks new submissions until the operator reconciles the outcome against the
+thread history. The form reports pending approval requests for the operator
+to inspect in Codex.
+
+## Install on Ubuntu 26.04 LTS
+
+Enable Ubuntu's `universe` repository for the `python3-websockets` dependency.
+Download the `.deb` and `SHA256SUMS` from the same [release](https://github.com/akinfold/codex-manager/releases)
+into an empty directory. Run these commands from that directory.
+
+```sh
+sha256sum -c SHA256SUMS
+sudo apt install ./codex-manager_*_all.deb
+```
+
+Follow the [package guide](packaging/README.Debian) to connect the form to a
+Codex daemon and open it through an SSH local forward. The guide is also
+installed at `/usr/share/doc/codex-manager/README.Debian`.
+
+## Develop
+
+On Ubuntu 26.04 LTS, install the test dependency and build with the system
+Python and Debian package tools.
+
+```sh
+sudo apt install python3-websockets
+python3 -B -m unittest discover -s tests
+./packaging/build-deb dist
+```
+
+GitHub Actions runs the tests, builds the Debian package, and checks that
+APT can install and remove it. Branch and pull request runs keep the package
+as a workflow artifact. A version tag also publishes a GitHub release with the
+package and its SHA-256 checksum. Set the Debian version in
+[`packaging/control`](packaging/control) before tagging. For example,
+`0.1.0~pilot2` maps to `v0.1.0-pilot2`.
+
+## License
+
+[MIT](LICENSE)

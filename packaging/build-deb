@@ -1,0 +1,41 @@
+#!/bin/sh
+set -eu
+umask 022
+
+if [ "$#" -gt 1 ]; then
+    printf 'Usage: %s [output-directory]\n' "$0" >&2
+    exit 2
+fi
+
+packaging_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+source_dir=$(dirname -- "$packaging_dir")
+output_dir=${1:-"$source_dir/dist"}
+mkdir -p -- "$output_dir"
+build_dir=$(mktemp -d -- "$output_dir/.codex-manager-build.XXXXXXXX")
+trap 'rm -rf -- "$build_dir"' EXIT
+trap 'exit 1' HUP INT TERM
+
+payload="$build_dir/payload"
+install -Dm644 "$packaging_dir/control" "$payload/DEBIAN/control"
+for script in postinst prerm postrm; do
+    install -Dm755 "$packaging_dir/$script" "$payload/DEBIAN/$script"
+done
+for module in __init__.py prototype.py; do
+    install -Dm644 "$source_dir/codex_manager/$module" \
+        "$payload/usr/lib/codex-manager/codex_manager/$module"
+done
+install -Dm644 "$packaging_dir/codex-manager-pilot@.service" \
+    "$payload/usr/lib/systemd/system/codex-manager-pilot@.service"
+install -Dm644 "$packaging_dir/README.Debian" \
+    "$payload/usr/share/doc/codex-manager/README.Debian"
+install -Dm644 "$source_dir/LICENSE" \
+    "$payload/usr/share/doc/codex-manager/copyright"
+
+SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1795824000}
+export SOURCE_DATE_EPOCH
+find "$payload" -exec touch -d "@$SOURCE_DATE_EPOCH" {} +
+dpkg-deb --root-owner-group --build "$payload" "$build_dir"
+for archive in "$build_dir"/*.deb; do
+    mv -T -- "$archive" "$output_dir/${archive##*/}"
+    printf '%s\n' "$output_dir/${archive##*/}"
+done

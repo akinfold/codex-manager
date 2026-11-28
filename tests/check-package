@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+package=$(realpath "$1")
+project_user=$(id -un)
+unit="codex-manager-pilot@$project_user.service"
+config="/etc/codex-manager/pilots/$project_user.json"
+if [[ "$EUID" == 0 ]] || sudo test -e "$config" || dpkg-query -W codex-manager >/dev/null 2>&1; then
+    echo 'Run this check as an unprivileged user on a fresh Ubuntu test host.' >&2
+    exit 1
+fi
+
+state=$(mktemp -d)
+cleanup() {
+    if dpkg-query -W codex-manager >/dev/null 2>&1; then
+        sudo apt-get -y purge codex-manager
+    fi
+    sudo rm -f -- "$config"
+    rm -rf -- "$state"
+}
+trap cleanup EXIT
+
+sudo apt-get install -y --no-install-recommends "$package"
+if systemctl is-active --quiet "$unit" || systemctl is-enabled --quiet "$unit"; then
+    echo 'The package started or enabled an instance during installation.' >&2
+    exit 1
+fi
+
+(
+    umask 077
+    /usr/bin/python3 -c 'import secrets; print(secrets.token_urlsafe(48))' > "$state/token"
+)
+cat > "$state/config.json" <<EOF
+{
+  "thread_id": "package-check-thread",
+  "cwd": "$state",
+  "prompt": "Run the package check.",
+  "port": 18765,
+  "token_file": "$state/token",
+  "state_file": "$state/pilot.sqlite"
+}
+EOF
+sudo install -d -m 0755 /etc/codex-manager/pilots
+sudo install -m 0640 -o root -g "$(id -gn)" "$state/config.json" "$config"
+sudo systemd-analyze verify "$unit"
+sudo systemctl enable --now "$unit"
+
+base=http://127.0.0.1:18765/
+status=$(curl -sS --retry 10 --retry-connrefused --retry-delay 1 --max-time 2 \
+    --output /dev/null --write-out '%{http_code}' "$base")
+test "$status" = 401
+curl -fsS --user "pilot:$(cat "$state/token")" "$base" >"$state/page.html"
+grep -Fq '<button>Send fixed continuation</button>' "$state/page.html"
+test "$(stat -c %U "$state/pilot.sqlite")" = "$project_user"
+
+sudo apt-get purge -y codex-manager
+if systemctl is-active --quiet "$unit" || systemctl is-enabled --quiet "$unit"; then
+    echo 'The package left the service enabled or running after purge.' >&2
+    exit 1
+fi
+sudo cmp "$config" "$state/config.json"
+test -s "$state/token"
+test -s "$state/pilot.sqlite"
+echo 'The installed form worked and purge kept the configuration, token, and journal.'
