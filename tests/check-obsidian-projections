@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if (( EUID != 0 )) || [[ $# != 2 || $1 = "$2" || ! $1 =~ ^cm-[a-f0-9]{24}$ || ! $2 =~ ^cm-[a-f0-9]{24}$ ]]; then
+    echo "Usage: sudo tests/check-obsidian-projections <first-project-account> <second-project-account>" >&2
+    exit 2
+fi
+if [[ ${CODEX_MANAGER_TEST_MOUNT_NAMESPACE:-} != "$$" ]]; then
+    exec unshare --mount --propagation private -- /bin/bash -c '
+        export CODEX_MANAGER_TEST_MOUNT_NAMESPACE=$$
+        exec "$@"
+    ' check-obsidian-projections "$0" "$@"
+fi
+
+sync_account=codex-manager-sync
+state=/var/lib/codex-manager-sync
+sync_uid=$(id -u "$sync_account")
+sync_gid=$(id -g "$sync_account")
+test "$sync_uid" -ne 0
+test "$(stat -c '%u:%a' "$state")" = "$sync_uid:700"
+for account in "$1" "$2"; do
+    test "$(id -u "$account")" -ne 0
+    test "$(id -u "$account")" -ne "$sync_uid"
+done
+test "$(id -u "$1")" -ne "$(id -u "$2")"
+
+source=$(runuser -u "$sync_account" -- mktemp -d "$state/.projection-check.XXXXXXXXXX")
+projects=$(mktemp -d /var/tmp/codex-manager-projections.XXXXXXXXXX)
+mounts=()
+holder_pid=
+cleanup() {
+    status=$?
+    if [[ -n $holder_pid ]]; then
+        kill "$holder_pid" 2>/dev/null || true
+        wait "$holder_pid" 2>/dev/null || true
+    fi
+    for ((i=${#mounts[@]} - 1; i >= 0; i--)); do
+        if mountpoint -q -- "${mounts[i]}"; then
+            umount -- "${mounts[i]}" || return 1
+        fi
+    done
+    rm -r -- "$projects"
+    runuser -u "$sync_account" -- rm -r -- "$source"
+    exit "$status"
+}
+trap cleanup EXIT
+chmod 0755 "$projects"
+install -d -m 0700 "$projects/first" "$projects/second"
+setfacl -m "u:$1:r-x" "$projects/first"
+setfacl -m "u:$2:r-x" "$projects/second"
+mkdir -p "$projects/first/notes" "$projects/first/references" "$projects/first/vault" "$projects/second/notes"
+runuser -u "$sync_account" -- sh -eu -c '
+    umask 077
+    mkdir -p "$1/Projects/Shared" "$1/References" "$1/private-config" "$1/.obsidian"
+    printf "example\n" > "$1/Projects/Shared/example.md"
+    printf "reference\n" > "$1/References/reference.md"
+    printf "private config\n" > "$1/private-config/fixture"
+    ln -s ../../References/reference.md "$1/Projects/Shared/link"
+' sh "$source"
+
+for folder in "$source/Projects" "$source/Projects/Shared" "$source/References"; do
+    mount --bind -o nosymfollow -- "$folder" "$folder"
+    mounts+=("$folder")
+done
+config=$(mktemp -d "$projects/.config.XXXXXXXXXX")
+mv -- "$source/private-config/fixture" "$config/"
+rmdir -- "$source/private-config"
+mount --bind -- "$config" "$source/.obsidian"
+mounts+=("$source/.obsidian")
+
+project_mount() {
+    local mode=$1 from=$2 to=$3 account=$4
+    local uid gid
+    uid=$(id -u "$account")
+    gid=$(id -g "$account")
+    mount --bind -o "$mode,nodev,nosuid,noexec,nosymfollow,X-mount.idmap=u:$sync_uid:$uid:1 g:$sync_gid:$gid:1" -- "$from" "$to"
+    mounts+=("$to")
+}
+project_mount rw "$source/Projects/Shared" "$projects/first/notes" "$1"
+project_mount rw "$source/Projects/Shared" "$projects/second/notes" "$2"
+project_mount ro "$source/References" "$projects/first/references" "$1"
+project_mount ro "$source" "$projects/first/vault" "$1"
+
+test "$(runuser -u "$1" -- cat "$projects/first/references/reference.md")" = reference
+test "$(runuser -u "$1" -- cat "$projects/first/vault/Projects/Shared/example.md")" = example
+if runuser -u "$1" -- test -r "$projects/first/notes/link" ||
+   runuser -u "$1" -- test -e "$projects/first/vault/.obsidian/fixture" ||
+   runuser -u "$1" -- test -r "$source/Projects/Shared/example.md" ||
+   runuser -u "$2" -- test -r "$projects/first/notes/example.md"; then
+    echo "A project reached a file outside its grant." >&2
+    exit 1
+fi
+for denied in "$projects/first/references/illegal.md" "$projects/first/vault/illegal.md"; do
+    if runuser -u "$1" -- touch "$denied" 2>/dev/null; then
+        echo "A read-only view accepted a write." >&2
+        exit 1
+    fi
+done
+
+runuser -u "$1" -- sh -eu -c '
+    umask 077
+    printf "project edit\n" > "$1/.replacement"
+    mv -- "$1/.replacement" "$1/example.md"
+    mkdir "$1/folder"
+    mv -- "$1/folder" "$1/moved"
+' sh "$projects/first/notes"
+test "$(runuser -u "$2" -- cat "$projects/second/notes/example.md")" = "project edit"
+test "$(runuser -u "$sync_account" -- cat "$source/Projects/Shared/example.md")" = "project edit"
+test "$(stat -c '%u' "$source/Projects/Shared/example.md")" = "$sync_uid"
+test "$(stat -c '%u' "$source/Projects/Shared/moved")" = "$sync_uid"
+runuser -u "$sync_account" -- sh -eu -c '
+    umask 077
+    printf "sync edit\n" > "$1/.replacement"
+    mv -- "$1/.replacement" "$1/example.md"
+' sh "$source/Projects/Shared"
+test "$(runuser -u "$1" -- cat "$projects/first/notes/example.md")" = "sync edit"
+test "$(runuser -u "$2" -- cat "$projects/second/notes/example.md")" = "sync edit"
+
+runuser -u "$sync_account" -- python3 - "$source/Projects/Shared" "$source/Projects" <<'PY'
+import errno
+import os
+import sys
+
+for path in sys.argv[1:]:
+    try:
+        os.rename(path, path + "-renamed")
+    except OSError as error:
+        if error.errno != errno.EBUSY:
+            raise
+    else:
+        raise SystemExit("A granted directory moved while its view was mounted.")
+PY
+
+umount -- "$projects/first/notes"
+if runuser -u "$1" -- test -r "$projects/first/notes/example.md"; then
+    echo "The removed direct view still allows reads." >&2
+    exit 1
+fi
+test "$(runuser -u "$1" -- cat "$projects/first/vault/Projects/Shared/example.md")" = "sync edit"
+
+mkfifo -m 0600 "$projects/.holder-commands" "$projects/.holder-replies"
+exec 7<>"$projects/.holder-commands" 8<>"$projects/.holder-replies"
+setpriv --reuid "$1" --regid "$(id -g "$1")" --clear-groups python3 -u -c '
+import sys
+
+with open(sys.argv[1], encoding="ascii") as note:
+    print("ready")
+    if sys.stdin.readline().strip() == "read":
+        print(note.read().strip())
+    sys.stdin.readline()
+' "$projects/first/vault/Projects/Shared/example.md" <&7 >&8 7>&- 8>&- &
+holder_pid=$!
+read -r -t 10 -u 8 reply
+test "$reply" = ready
+setfacl -x "u:$1" "$projects/first"
+if runuser -u "$1" -- test -r "$projects/first/vault/Projects/Shared/example.md"; then
+    echo "A new read reached the closed vault view." >&2
+    exit 1
+fi
+printf 'read\n' >&7
+read -r -t 10 -u 8 reply
+test "$reply" = "sync edit"
+if umount -- "$projects/first/vault" 2>/dev/null; then
+    echo "The vault view unmounted while a process had a file open." >&2
+    exit 1
+fi
+kill "$holder_pid"
+holder_status=0
+wait "$holder_pid" || holder_status=$?
+holder_pid=
+test "$holder_status" -eq 143
+exec 7>&- 8>&-
+umount -- "$projects/first/vault"
+setfacl -m "u:$1:r-x" "$projects/first"
+if runuser -u "$1" -- test -r "$projects/first/vault/Projects/Shared/example.md"; then
+    echo "The removed vault view still allows reads." >&2
+    exit 1
+fi
+echo "Project read-only, shared write, replacement, rename protection and open-file revocation checks passed."

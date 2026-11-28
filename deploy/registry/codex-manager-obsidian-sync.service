@@ -1,0 +1,34 @@
+[Unit]
+Description=Codex Manager Obsidian Sync
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=codex-manager-sync
+Group=codex-manager-sync
+WorkingDirectory=/var/lib/codex-manager-sync
+Environment=HOME=/var/lib/codex-manager-sync
+StateDirectory=codex-manager-sync
+StateDirectoryMode=0700
+RuntimeDirectory=codex-manager-sync
+RuntimeDirectoryMode=0755
+ExecStart=/usr/bin/python3 -IB /opt/codex-manager-registry/codex_manager/registry/obsidian_sync.py
+UMask=0077
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+InaccessiblePaths=-/srv/codex/projects -/var/lib/codex-manager-registry
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+Restart=on-failure
+RestartSec=15s
+
+[Install]
+WantedBy=multi-user.target

@@ -82,3 +82,77 @@ sudo journalctl -u codex-manager-registry.service -u codex-manager-registry-work
 
 Stopping the services keeps the database and workspaces on disk. Archiving a
 project moves it to the Archived list and keeps its files downloadable.
+
+## Connect an Obsidian test vault
+
+Use an empty, separate vault with synthetic notes. Create its remote vault
+in the Obsidian desktop app. Obsidian Headless requires an active Sync
+subscription and Node.js 22 or later. See [Obsidian Headless Sync][headless].
+
+Install the pinned client and create the service account on the registry
+host.
+
+```sh
+sudo apt install nodejs npm
+sudo npm install --global --prefix /opt/obsidian-headless --ignore-scripts obsidian-headless@0.0.14
+sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin \
+    --home-dir /var/lib/codex-manager-sync codex-manager-sync
+sudo install -d -m 0700 -o codex-manager-sync -g codex-manager-sync \
+    /var/lib/codex-manager-sync /var/lib/codex-manager-sync/vault
+sudo install -m 0644 deploy/registry/codex-manager-obsidian-sync.service /etc/systemd/system/
+sudo systemctl daemon-reload
+```
+
+Sign in and connect the test vault as the service account. Enter your
+Obsidian account and vault credentials at the terminal prompts.
+
+```sh
+sudo -H -u codex-manager-sync /bin/sh
+umask 077
+ob=/opt/obsidian-headless/bin/ob
+vault=/var/lib/codex-manager-sync/vault
+"$ob" login
+"$ob" sync-setup --vault "Codex Manager Sync Test" --path "$vault" --device-name "Codex Manager"
+"$ob" sync-config --path "$vault" --mode bidirectional --configs '' --file-types image,pdf
+exit
+```
+
+Use the exact remote vault name from the desktop app. Set any excluded
+folders with `ob sync-config --excluded-folders` before starting the service.
+
+```sh
+sudo systemctl enable --now codex-manager-obsidian-sync.service
+```
+
+Open **Connections** to see the last successful Sync run. The
+service waits a minute between runs. A failed run or a result older than
+five minutes shows **Verification required**. Stopping the service shows
+**Disconnected**.
+The vault and the account's local state stay under
+`/var/lib/codex-manager-sync`. Project notes selections are saved as
+requests and have no effect on filesystem access.
+
+Verify isolation with a prepared project account and the test vault.
+The check briefly freezes Sync and uses its mount namespace to create,
+replace and remove a synthetic note. Use the project account name from
+the host administrator.
+
+```sh
+sudo tests/check-obsidian-access cm-0123456789abcdef01234567
+```
+
+Test the mount behavior separately with two prepared project accounts.
+The check uses synthetic files and temporary mounts in a private mount
+namespace. It requires filesystem support for ID-mapped mounts, util-linux
+with `X-mount.idmap` support, and `setfacl`.
+
+```sh
+sudo tests/check-obsidian-projections cm-0123456789abcdef01234567 cm-89abcdef0123456789abcdef
+```
+
+To pause syncing, run `sudo systemctl disable --now codex-manager-obsidian-sync.service`.
+To unlink a paused vault, run `ob sync-unlink --path /var/lib/codex-manager-sync/vault`
+as the Sync account. To clear the account session, run `ob logout` as the same
+account.
+
+[headless]: https://obsidian.md/help/sync/headless

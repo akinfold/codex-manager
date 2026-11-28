@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if (( EUID != 0 )) || [[ $# != 1 || ! $1 =~ ^cm-[a-f0-9]{24}$ ]]; then
+    echo "Usage: sudo tests/check-obsidian-access <project-account>" >&2
+    exit 2
+fi
+
+service=codex-manager-obsidian-sync.service
+state=/var/lib/codex-manager-sync
+vault=$state/vault
+sync_account=codex-manager-sync
+sync_uid=$(id -u "$sync_account")
+test "$sync_uid" -ne 0
+test "$(stat -c '%u:%a' "$state")" = "$sync_uid:700"
+test "$(stat -c '%u:%a' "$vault")" = "$sync_uid:700"
+
+check=
+cleanup() {
+    status=$?
+    if [[ -n $check ]]; then
+        runuser -u "$sync_account" -- rm -r -- "$check" || status=1
+    fi
+    systemctl thaw "$service" || status=1
+    exit "$status"
+}
+trap cleanup EXIT
+systemctl freeze "$service"
+pid=$(systemctl show --property=MainPID --value "$service")
+test "$pid" -gt 1
+test "$(ps -o euid= -p "$pid" | tr -d ' ')" = "$sync_uid"
+
+run_in_service_mount() {
+    nsenter --target "$pid" --mount -- runuser -u "$sync_account" -- "$@"
+}
+check=$(run_in_service_mount mktemp -d "$vault/.access-check.XXXXXXXXXX")
+run_in_service_mount sh -eu -c '
+    printf "first\n" > "$1/example.md"
+    printf "updated\n" > "$1/replacement"
+    mv -- "$1/replacement" "$1/example.md"
+    chmod 0755 "$1"
+    chmod 0644 "$1/example.md"
+    test "$(cat "$1/example.md")" = "updated"
+' sh "$check"
+test "$(cat "$check/example.md")" = "updated"
+
+for account in "$1" codex-manager-registry codex-manager-worker; do
+    uid=$(id -u "$account")
+    test "$uid" -ne 0
+    test "$uid" -ne "$sync_uid"
+    test "$(runuser -u "$account" -- id -u)" = "$uid"
+    if runuser -u "$account" -- test -x "$vault" ||
+       runuser -u "$account" -- test -r "$check/example.md" ||
+       runuser -u "$account" -- test -w "$check/example.md"; then
+        printf 'The Sync source is accessible to %s.\n' "$account" >&2
+        exit 1
+    fi
+done
+
+run_in_service_mount rm -r -- "$check"
+test ! -e "$check"
+check=
+echo "The Sync service can write to the vault. The project, web and worker accounts cannot access it directly."

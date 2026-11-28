@@ -1,5 +1,6 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
@@ -8,7 +9,7 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from . import operations
+from . import obsidian_sync, operations
 from .models import Event, Job, Project
 
 
@@ -65,6 +66,24 @@ class RegistryTests(TestCase):
         detail = self.client.get(reverse("project", args=[project.slug]))
         self.assertContains(detail, "Example project")
         self.assertContains(detail, "example-org/example-repo")
+
+    def test_connections_show_only_a_recent_success_as_in_sync(self):
+        with TemporaryDirectory() as temporary:
+            runtime = Path(temporary) / "sync"
+            with patch.object(obsidian_sync, "RUNTIME_DIRECTORY", runtime):
+                url = reverse("connections")
+                self.assertContains(self.client.get(url), "Disconnected")
+                runtime.mkdir()
+                self.assertContains(self.client.get(url), "Verification required")
+                stamp = int(timezone.now().timestamp())
+                obsidian_sync.publish_report(True, stamp)
+                response = self.client.get(url)
+                self.assertContains(response, "In sync")
+                self.assertContains(response, "Last successful sync")
+                obsidian_sync.publish_report(False, stamp)
+                response = self.client.get(url)
+                self.assertContains(response, "Verification required")
+                self.assertNotContains(response, "In sync")
 
     def test_source_paths_are_validated(self):
         response = self.client.post(reverse("project-new"), {

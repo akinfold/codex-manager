@@ -10,7 +10,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST, require_safe
 
-from . import files, operations
+from . import files, obsidian_sync, operations
 from .forms import NewProjectForm
 from .models import Job, Project
 
@@ -214,7 +214,7 @@ def retry_task(request, job_id):
 @project_access
 @require_GET
 def connections(request):
-    return render(request, "registry/connections.html")
+    return render(request, "registry/connections.html", {"obsidian": obsidian_sync.read_report()})
 
 
 def _error(request, status, title, detail):

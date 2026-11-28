@@ -31,7 +31,7 @@
           <dt>Notes folder</dt><dd>{{ project.notes_folder|default:'None' }}</dd>
         </div>
         <div>
-          <dt>Notes access</dt><dd>{{ project.get_notes_access_display }}</dd>
+          <dt>Requested notes access</dt><dd>{{ project.get_notes_access_display }}{% if project.notes_folder %}<span class="sub">Project folders are awaiting access setup.</span>{% endif %}</dd>
         </div>
         {% if project.archived_at %}
         <div>
@@ -58,7 +58,7 @@
       </ul>
     </section>
     <section class="section">
-      <h2>Coming later</h2><p class="sub">GitHub clone, Obsidian connection, secrets, environments, and browser access are not available yet.</p>
+      <h2>Coming later</h2><p class="sub">GitHub clone, project vault access, secrets, environments, and browser access are not available yet.</p>
     </section>
     {% if allow_archive or allow_restore %}
     <section class="section">

@@ -18,9 +18,16 @@
     </li>
     <li>
       <div class="resource-name">
-        <strong>Obsidian</strong><span class="sub">Notes connection is not available yet.</span>
+        <strong>Obsidian Sync</strong>
+        {% if obsidian.last_success %}
+        <span class="sub">Last successful sync {{ obsidian.last_success }}</span>
+        {% elif obsidian.state == 'Disconnected' %}
+        <span class="sub">Sign in and connect a vault on the host.</span>
+        {% else %}
+        <span class="sub">Check the vault setup and Sync service on the host.</span>
+        {% endif %}
       </div>
-      <span class="status">Unavailable</span>
+      <span class="status">{{ obsidian.state }}</span>
     </li>
   </ul>
 {% endblock %}
