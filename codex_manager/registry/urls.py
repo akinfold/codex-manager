@@ -9,6 +9,7 @@ urlpatterns = [
     path("sign-out/", views.RegistryLogout.as_view(), name="logout"),
     path("new-project/", views.new_project, name="project-new"),
     path("projects/<slug:slug>/", views.project_detail, name="project"),
+    path("projects/<slug:slug>/notes/", views.project_notes, name="project-notes"),
     path("projects/<slug:slug>/files/", views.project_files, name="project-files"),
     path("projects/<slug:slug>/download/", views.download, name="project-download"),
     path("projects/<slug:slug>/archive/", views.archive_project, name="project-archive"),

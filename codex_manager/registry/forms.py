@@ -4,6 +4,7 @@ from django import forms
 from django.utils.text import slugify
 
 from .models import Project
+from .notes_policy import valid_folder
 from .system_helper import SLUG_PATTERN
 
 REPOSITORY_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}")
@@ -61,4 +62,56 @@ class NewProjectForm(forms.Form):
                 self.add_error("notes_folder", "Enter the folder for this access selection.")
         elif data.get("notes_access") == Project.NotesAccess.NONE and data.get("notes_folder"):
             self.add_error("notes_access", "Choose an access level or clear the folder.")
+        return data
+
+
+def _notes_path(value):
+    if value and not valid_folder(value):
+        raise forms.ValidationError("Enter a valid folder path relative to the vault, without hidden or empty segments.")
+    return value
+
+
+class NotesPolicyForm(forms.Form):
+    folder = forms.CharField(required=False, max_length=240, strip=False, label="Project folder")
+    access = forms.ChoiceField(
+        choices=[("", "Choose access"), *Project.NotesAccess.choices],
+        label="Project folder access",
+        help_text="Choose access explicitly, including when changing the project folder.",
+    )
+    references = forms.CharField(
+        required=False, max_length=2410, strip=False, label="Read-only references",
+        help_text="One vault-relative folder per line. Each appears under references/ using its folder name.",
+        widget=forms.Textarea(attrs={"rows": 4}),
+    )
+    full_vault = forms.BooleanField(
+        required=False, label="Allow read-only access to the full vault",
+    )
+
+    def clean_folder(self):
+        return _notes_path(self.cleaned_data["folder"])
+
+    def clean_references(self):
+        paths = []
+        names = set()
+        for line in self.cleaned_data["references"].splitlines():
+            if not line.strip():
+                continue
+            path = _notes_path(line)
+            name = path.rsplit("/", 1)[-1].casefold()
+            if name in names:
+                raise forms.ValidationError("Reference folder names must be unique, ignoring case.")
+            names.add(name)
+            paths.append(path)
+            if len(paths) > 10:
+                raise forms.ValidationError("Enter no more than 10 reference folders.")
+        return paths
+
+    def clean(self):
+        data = super().clean()
+        folder = data.get("folder")
+        access = data.get("access")
+        if access in {Project.NotesAccess.READ, Project.NotesAccess.WRITE} and folder == "":
+            self.add_error("folder", "Enter a project folder for this access level.")
+        elif access == Project.NotesAccess.NONE and folder:
+            self.add_error("folder", "Clear the project folder when choosing no access.")
         return data

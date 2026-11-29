@@ -512,3 +512,4 @@ input[type=search] {
     text-align: left;
   }
 }
+.checkbox-field label{display:flex;align-items:flex-start;gap:8px}.checkbox-field input{margin-top:3px}

@@ -9,7 +9,7 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from . import obsidian_sync, operations
+from . import notes_policy, obsidian_sync, operations
 from .models import Event, Job, Project
 
 
@@ -52,6 +52,68 @@ class RegistryTests(TestCase):
         operations.finish_job(operations.claim_job())
         project.refresh_from_db()
         return project
+
+    def review_notes(self, project, **data):
+        return self.client.post(reverse("project-notes", args=[project.slug]), {"action": "review", **data})
+
+    def save_notes(self, project, review):
+        return self.client.post(reverse("project-notes", args=[project.slug]), {"action": "save", "review": review})
+
+    def test_notes_changes_require_owner_review_and_a_confirmed_task(self):
+        project = self.mark_ready()
+        url = reverse("project-notes", args=[project.slug])
+        self.assertContains(self.client.get(url), "No access")
+        self.assertEqual(self.save_notes(project, "invalid").status_code, 409)
+        invalid = self.review_notes(project, folder="../outside", access="write")
+        self.assertContains(invalid, "Enter a valid folder path relative to the vault")
+        reviewed = self.review_notes(
+            project, folder="Projects/Example", access="write", references="Handbook", full_vault="on",
+        )
+        grant = reviewed.context["review"]
+        self.assertContains(reviewed, "references/Handbook/")
+        self.client.force_login(self.other)
+        self.assertEqual(self.save_notes(project, grant).status_code, 404)
+        self.client.force_login(self.owner)
+        self.assertEqual(self.save_notes(project, grant).status_code, 302)
+        project.refresh_from_db()
+        self.assertEqual(project.notes_status, Project.NotesStatus.PENDING)
+        self.assertEqual(project.notes_effective, {})
+
+        selected = notes_policy.requested_access(project)
+        operations.finish_job(operations.claim_job(), notes_result=(Project.NotesStatus.ACTIVE, selected))
+        self.assertEqual(self.save_notes(project, grant).status_code, 409)
+        partial = self.review_notes(project, access="none", full_vault="on")
+        self.assertContains(partial, "Full vault remains readable")
+        self.assertEqual(self.save_notes(project, partial.context["review"]).status_code, 302)
+        project.refresh_from_db()
+        operations.finish_job(
+            operations.claim_job(),
+            notes_result=(Project.NotesStatus.ACTIVE, notes_policy.requested_access(project)),
+        )
+        self.assertContains(self.client.get(url), "Review full revocation")
+        revoke = self.client.post(url, {"action": "revoke"})
+        self.assertNotContains(revoke, "Full vault remains readable")
+        self.assertEqual(self.save_notes(project, revoke.context["review"]).status_code, 302)
+        operations.finish_job(operations.claim_job(), notes_result=(Project.NotesStatus.INACTIVE, {}))
+        project.refresh_from_db()
+        self.assertEqual(project.notes_status, Project.NotesStatus.INACTIVE)
+        self.assertEqual(project.notes_applied_revision, project.notes_revision)
+        self.assertEqual(project.notes_effective, {})
+
+    def test_notes_review_expires_when_overlapping_write_access_changes(self):
+        first = self.mark_ready()
+        second = operations.create_project(self.other, {
+            **self.data, "name": "Private second project", "slug": "second", "idempotency_key": uuid4(),
+            "github_repositories": [],
+        })
+        operations.finish_job(operations.claim_job())
+        stale = self.review_notes(first, folder="Projects/Example", access="write").context["review"]
+        policy = {**notes_policy.no_access(), "folder": "Projects", "access": "write"}
+        operations.queue_notes(self.other, second.id, policy, revision="", sharing=[])
+        self.assertEqual(self.save_notes(first, stale).status_code, 409)
+        current = self.review_notes(first, folder="Projects/Example", access="write")
+        self.assertContains(current, "Another owner’s project")
+        self.assertNotContains(current, "Private second project")
 
     def test_create_tracks_one_task_and_retains_source_selections(self):
         self.assertContains(self.client.get(reverse("project-new")), 'lang="en"')

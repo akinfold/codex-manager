@@ -129,8 +129,28 @@ service waits a minute between runs. A failed run or a result older than
 five minutes shows **Verification required**. Stopping the service shows
 **Disconnected**.
 The vault and the account's local state stay under
-`/var/lib/codex-manager-sync`. Project notes selections are saved as
-requests and have no effect on filesystem access.
+`/var/lib/codex-manager-sync`.
+
+Open a ready project and select **Review notes access**. Choose a
+vault-relative project folder and its access level, add read-only
+references, or allow read-only access to the full vault. **Review
+changes** shows the requested access and any overlapping write grants.
+**Confirm and apply** queues the change. Check the task and the project's
+notes status for the result.
+
+A confirmed project can open its folder at `notes/`, references at
+`references/<folder>/`, and the full vault at `vault/` in its workspace.
+The mounts are available to the project's Linux account. Select
+**Review full revocation** and confirm to revoke all access. The worker
+closes the mount entry and stops processes running as the project account
+when it replaces or removes active mounts. Archiving also removes
+access. Restoring a project or recovering a healthy Sync connection
+reapplies its saved grants.
+
+The host needs Linux 6.8 or later, a filesystem that supports ID-mapped
+mounts, util-linux with `X-mount.idmap` support, and `setfacl`. Before rolling back to a
+version without notes access, clear the grants and confirm the removal
+tasks completed.
 
 Verify isolation with a prepared project account and the test vault.
 The check briefly freezes Sync and uses its mount namespace to create,

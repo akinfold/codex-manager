@@ -4,14 +4,15 @@ from uuid import uuid4
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.contrib.auth.views import LoginView, LogoutView
+from django.core import signing
 from django.db.models import OuterRef, Q, Subquery
 from django.http import FileResponse, Http404, HttpResponseNotAllowed
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST, require_safe
 
-from . import files, obsidian_sync, operations
-from .forms import NewProjectForm
+from . import files, notes_policy, obsidian_sync, operations
+from .forms import NewProjectForm, NotesPolicyForm
 from .models import Job, Project
 
 
@@ -88,8 +89,74 @@ def project_detail(request, slug):
         "project": project,
         "jobs": project.jobs.all()[:15],
         "can_browse": _can_browse(project),
+        "can_edit_notes": project.state == Project.State.READY and not operations.has_pending_jobs(project),
         "allow_archive": project.state == Project.State.READY and not operations.has_pending_jobs(project),
         "allow_restore": project.state == Project.State.ARCHIVED,
+    })
+
+
+@project_access
+def project_notes(request, slug):
+    project = _project(request.user, slug)
+    if request.method not in {"GET", "HEAD", "POST"}:
+        return HttpResponseNotAllowed(["GET", "HEAD", "POST"])
+    if project.state != Project.State.READY or operations.has_pending_jobs(project):
+        return _error(request, 409, "Notes unavailable", "The project must be ready with no task in progress.")
+
+    requested = notes_policy.requested_access(project)
+    initial = {
+        "folder": requested["folder"],
+        "references": "\n".join(requested["references"]),
+        "full_vault": requested["full_vault"],
+    }
+    effective = project.notes_effective or {}
+    labels = dict(Project.NotesAccess.choices)
+    effective_access = labels[effective.get("access", Project.NotesAccess.NONE)]
+    action = request.POST.get("action")
+    if action == "save":
+        try:
+            review = signing.loads(request.POST.get("review", ""), salt="registry.notes.review", max_age=3600)
+            if (
+                not isinstance(review, dict) or review.get("project") != str(project.id)
+                or review.get("owner") != request.user.pk
+            ):
+                raise signing.BadSignature
+            policy, revision, sharing = review["policy"], review["revision"], review["sharing"]
+        except (signing.BadSignature, KeyError, TypeError):
+            return _error(request, 409, "Review expired", "Review the notes access again before saving.")
+        try:
+            job = operations.queue_notes(request.user, project.id, policy, revision=revision, sharing=sharing)
+        except operations.OperationConflict as error:
+            return _error(request, 409, "Notes access changed", str(error))
+        if job is None:
+            messages.info(request, "Notes access is already up to date.")
+            return redirect("project-notes", project.slug)
+        return redirect("task", job.id)
+
+    can_revoke = bool(effective) or (bool(project.notes_revision) and notes_policy.grants_access(requested))
+    form = NotesPolicyForm(request.POST if action == "review" else None, initial=initial)
+    if request.method == "POST":
+        if action == "revoke" and can_revoke:
+            policy = notes_policy.no_access()
+        elif action == "review":
+            policy = {key: form.cleaned_data[key] for key in requested} if form.is_valid() else None
+        else:
+            return bad_request(request, None)
+        if policy is not None:
+            sharing = operations.notes_sharing(project, policy)
+            review = {
+                "project": str(project.id), "owner": request.user.pk, "revision": project.notes_revision,
+                "policy": policy, "sharing": sharing,
+            }
+            return render(request, "registry/notes_review.html", {
+                "project": project, "current": effective, "next_policy": policy,
+                "current_access": effective_access, "next_access": labels[policy["access"]], "sharing": sharing,
+                "review": signing.dumps(review, salt="registry.notes.review"),
+                "reference_aliases": [(path, path.rsplit("/", 1)[-1]) for path in policy["references"]],
+            })
+    return render(request, "registry/notes.html", {
+        "project": project, "form": form, "current": effective, "current_access": effective_access,
+        "can_revoke": can_revoke,
     })
 
 
@@ -193,10 +260,7 @@ def task(request, job_id):
     job = _job(request.user, job_id)
     return render(request, "registry/task.html", {
         "job": job, "events": job.events.all(),
-        "can_retry": (
-            job.state == Job.State.FAILED and job.project.state != Project.State.ARCHIVED
-            and not operations.has_pending_jobs(job.project)
-        ),
+        "can_retry": operations.can_retry_job(job),
     })
 
 

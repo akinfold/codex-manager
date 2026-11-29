@@ -209,6 +209,12 @@ def main(args):
     if len(slug) > 48 or not SLUG_PATTERN.fullmatch(slug):
         return 2
     try:
+        if action == "notes" and not extra:
+            # Isolated Python omits the script directory. The installer makes
+            # this directory and its parents writable only by root.
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import notes_mounts
+            notes_mounts.host_namespace()
         project_id = UUID(project_key)
         gid = grp.getgrnam(SERVICE_GROUP).gr_gid
         workspace = PROJECTS / slug
@@ -216,6 +222,9 @@ def main(args):
             fcntl.flock(lock, fcntl.LOCK_EX)
             if action == "prepare" and not extra:
                 _prepare(workspace, project_id, gid)
+            elif action == "notes" and not extra:
+                _check_workspace(workspace, project_id)
+                return notes_mounts.apply(workspace, project_id, sys.stdin.buffer)
             elif action == "clean-assets" and len(extra) == 2 and re.fullmatch(r"[0-9a-f]{64}", extra[1]):
                 _clean(workspace, project_id, gid, UUID(extra[0]), extra[1])
             else:

@@ -1,0 +1,52 @@
+{% extends 'registry/base.html' %}
+{% block title %}Review notes access · {{ project.name }}{% endblock %}
+{% block nav_projects %}aria-current="page"{% endblock %}
+{% block content %}
+<a class="back" href="{% url 'project-notes' project.slug %}">← Edit notes access</a>
+<div class="page-header">
+  <h1>Review notes access</h1>
+  <p class="sub">Confirm the access to apply to {{ project.name }}.</p>
+</div>
+<div class="project-panel stack">
+  <section class="section">
+    <h2>Last confirmed access</h2>
+    {% if project.notes_status == "failed" %}<p class="sub">Actual access may differ from these values.</p>{% endif %}
+    <dl class="details">
+      <div><dt>Project folder</dt><dd>{{ current.folder|default:'None' }} · {{ current_access }}</dd></div>
+      <div><dt>Read-only references</dt><dd>{% for path in current.references %}<div>{{ path }}</div>{% empty %}None{% endfor %}</dd></div>
+      <div><dt>Full vault read-only</dt><dd>{{ current.full_vault|yesno:'Allowed,Not allowed' }}</dd></div>
+    </dl>
+  </section>
+  <section class="section">
+    <h2>Requested access</h2>
+    <dl class="details">
+      <div><dt>Project folder</dt><dd>{% if next_policy.folder %}{{ next_policy.folder }} → <code>notes/</code> · {% endif %}{{ next_access }}</dd></div>
+      <div>
+        <dt>Read-only references</dt>
+        <dd>{% for path, alias in reference_aliases %}<div>{{ path }} → <code>references/{{ alias }}/</code></div>{% empty %}None{% endfor %}</dd>
+      </div>
+      <div><dt>Full vault read-only</dt><dd>{% if next_policy.full_vault %}Allowed at <code>vault/</code>{% else %}Not allowed{% endif %}</dd></div>
+    </dl>
+  </section>
+  {% if next_policy.full_vault %}
+  <div class="notice">
+    <strong>Full vault remains readable</strong>
+    <p>To revoke reading through <code>vault/</code>, turn off full-vault access.</p>
+  </div>
+  {% endif %}
+  {% if sharing %}
+  <div class="notice">
+    <strong>Shared write access</strong>
+    <p>Changes to this folder may affect other projects.</p>
+    <ul>{% for item in sharing %}<li>{{ item }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+  {% if current %}<p class="sub">Changing active access stops processes running as this project.</p>{% endif %}
+  <form method="post" class="row">
+    {% csrf_token %}
+    <input type="hidden" name="review" value="{{ review }}">
+    <button class="control primary" type="submit" name="action" value="save">Confirm and apply</button>
+    <a class="control" href="{% url 'project-notes' project.slug %}">Edit</a>
+  </form>
+</div>
+{% endblock %}

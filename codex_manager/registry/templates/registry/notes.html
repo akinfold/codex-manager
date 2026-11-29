@@ -1,0 +1,26 @@
+{% extends 'registry/base.html' %}
+{% block title %}Notes · {{ project.name }}{% endblock %}
+{% block nav_projects %}aria-current="page"{% endblock %}
+{% block content %}
+<a class="back" href="{% url 'project' project.slug %}">← {{ project.name }}</a>
+<div class="page-header"><h1>Notes access</h1><p class="sub">Review the access this project can receive.</p></div>
+<div class="form-panel stack">
+  <section class="section"><h2>Last confirmed access</h2><p class="sub">{{ project.get_notes_status_display }}. {% if project.notes_status == "failed" %}Actual access may differ from these values.{% endif %}</p>
+    <dl class="details"><div><dt>Project folder</dt><dd>{{ current.folder|default:'None' }}</dd></div><div><dt>Folder access</dt><dd>{{ current_access }}</dd></div><div><dt>Read-only references</dt><dd>{% for path in current.references %}<div>{{ path }}</div>{% empty %}None{% endfor %}</dd></div><div><dt>Full vault read-only</dt><dd>{{ current.full_vault|yesno:'Allowed,Not allowed' }}</dd></div></dl>
+  </section>
+  {% if can_revoke %}
+  <form method="post" class="row">
+    {% csrf_token %}
+    <button class="control" type="submit" name="action" value="revoke">Review full revocation</button>
+  </form>
+  {% endif %}
+  <form method="post" class="stack">{% csrf_token %}
+    {% if form.non_field_errors %}<div class="form-errors" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+    {% for field in form %}<div class="field{% if field.name == 'full_vault' %} checkbox-field{% endif %}">
+      {% if field.name == 'full_vault' %}<label>{{ field }} {{ field.label }}</label>{% else %}<label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% endif %}
+      {% if field.help_text %}<p class="help">{{ field.help_text }}</p>{% endif %}{% if field.errors %}<div class="form-errors">{{ field.errors }}</div>{% endif %}
+    </div>{% endfor %}
+    <div class="row form-footer"><button class="control primary" type="submit" name="action" value="review">Review changes</button><a class="control" href="{% url 'project' project.slug %}">Cancel</a></div>
+  </form>
+</div>
+{% endblock %}

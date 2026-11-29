@@ -16,6 +16,13 @@ class Project(models.Model):
         READ = "read", "Read-only"
         WRITE = "write", "Read and write"
 
+    class NotesStatus(models.TextChoices):
+        INACTIVE = "inactive", "No access"
+        PENDING = "pending", "Updating access"
+        ACTIVE = "active", "Access active"
+        SUSPENDED = "suspended", "Access paused"
+        FAILED = "failed", "Access could not be confirmed"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     request_key = models.UUIDField(editable=False)
@@ -25,6 +32,12 @@ class Project(models.Model):
     github_repositories = models.JSONField(default=list)
     notes_folder = models.CharField(max_length=240, blank=True)
     notes_access = models.CharField(max_length=5, choices=NotesAccess, default=NotesAccess.NONE)
+    notes_references = models.JSONField(default=list, blank=True)
+    notes_full_vault = models.BooleanField(default=False)
+    notes_revision = models.CharField(max_length=32, blank=True, default="")
+    notes_applied_revision = models.CharField(max_length=32, blank=True, default="")
+    notes_status = models.CharField(max_length=9, choices=NotesStatus, default=NotesStatus.INACTIVE)
+    notes_effective = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     archived_at = models.DateTimeField(null=True)
 
@@ -46,6 +59,7 @@ class Job(models.Model):
     class Kind(models.TextChoices):
         PREPARE = "prepare", "Prepare project"
         CLEAN_ASSETS = "clean_assets", "Clean assets"
+        NOTES = "notes", "Update notes access"
 
     class State(models.TextChoices):
         QUEUED = "queued", "Queued"

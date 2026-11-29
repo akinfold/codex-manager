@@ -1,9 +1,11 @@
 from datetime import timedelta
+from uuid import uuid4
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Case, Q, Value, When
 from django.utils import timezone
 
+from . import notes_policy
 from .models import Event, Job, Project
 
 PENDING = (Job.State.QUEUED, Job.State.RUNNING)
@@ -53,6 +55,67 @@ def create_project(user, data):
     return project
 
 
+def notes_sharing(project, policy):
+    if policy["access"] != Project.NotesAccess.WRITE:
+        return []
+    folder = policy["folder"].casefold()
+    others = Project.objects.exclude(pk=project.pk).exclude(notes_revision="")
+    names = []
+    other_owner = False
+    for other in others:
+        selections = [other.notes_effective]
+        if other.state == Project.State.READY:
+            selections.append(notes_policy.requested_access(other))
+        for selection in selections:
+            if selection.get("access") != Project.NotesAccess.WRITE:
+                continue
+            selected = selection["folder"].casefold()
+            if selected == folder or selected.startswith(folder + "/") or folder.startswith(selected + "/"):
+                if other.owner_id == project.owner_id:
+                    names.append(other.name)
+                else:
+                    other_owner = True
+                break
+    if other_owner:
+        names.append("Another owner’s project")
+    return sorted(names)
+
+
+def _queue_notes(project, actor):
+    project.notes_revision = uuid4().hex
+    project.notes_status = Project.NotesStatus.PENDING
+    project.save(update_fields=[
+        "notes_folder", "notes_access", "notes_references", "notes_full_vault",
+        "notes_revision", "notes_status",
+    ])
+    job = Job.objects.create(
+        project=project, requested_by=actor, kind=Job.Kind.NOTES, fingerprint=project.notes_revision,
+    )
+    _event(project, "Notes access update queued", actor=actor, job=job)
+    return job
+
+
+@transaction.atomic
+def queue_notes(user, project_id, policy, *, revision, sharing):
+    project = _project_for(user, project_id)
+    if not notes_policy.valid_policy(policy):
+        raise OperationConflict("Review the notes folders and access levels.")
+    if project.state != Project.State.READY or has_pending_jobs(project):
+        raise OperationConflict("Wait until the project is ready and its current tasks are complete.")
+    if revision != project.notes_revision or sharing != notes_sharing(project, policy):
+        raise OperationConflict("Notes access changed. Review your choices again.")
+    if (
+        project.notes_revision and policy == notes_policy.requested_access(project)
+        and project.notes_status != Project.NotesStatus.FAILED
+    ):
+        return None
+    project.notes_folder = policy["folder"]
+    project.notes_access = policy["access"]
+    project.notes_references = policy["references"]
+    project.notes_full_vault = policy["full_vault"]
+    return _queue_notes(project, user)
+
+
 @transaction.atomic
 def set_archived(user, project_id, archived):
     project = _project_for(user, project_id)
@@ -66,6 +129,11 @@ def set_archived(user, project_id, archived):
     project.archived_at = timezone.now() if archived else None
     project.save(update_fields=["state", "archived_at"])
     _event(project, "Project archived" if archived else "Project restored", actor=user)
+    if project.notes_revision and (
+        notes_policy.grants_access(notes_policy.requested_access(project))
+        or project.notes_effective or project.notes_status == Project.NotesStatus.FAILED
+    ):
+        _queue_notes(project, user)
 
 
 @transaction.atomic
@@ -85,17 +153,29 @@ def queue_cleanup(user, project_id, fingerprint):
     return job
 
 
+def can_retry_job(job):
+    if job.state != Job.State.FAILED or has_pending_jobs(job.project):
+        return False
+    required_state = Project.State.FAILED if job.kind == Job.Kind.PREPARE else Project.State.READY
+    if job.kind == Job.Kind.NOTES:
+        return (
+            job.project.state in (Project.State.READY, Project.State.ARCHIVED)
+            and job.fingerprint == job.project.notes_revision
+        )
+    return job.project.state == required_state
+
+
 @transaction.atomic
 def retry_job(user, job_id):
     job = _job_for(user, job_id)
     if job.is_pending:
         return
-    if job.state != Job.State.FAILED:
-        raise OperationConflict("This task cannot be retried.")
+    if not can_retry_job(job):
+        raise OperationConflict("This task cannot be retried in its current state.")
     preparing = job.kind == Job.Kind.PREPARE
-    required_state = Project.State.FAILED if preparing else Project.State.READY
-    if job.project.state != required_state or has_pending_jobs(job.project):
-        raise OperationConflict("The project is not ready to retry this task.")
+    if job.kind == Job.Kind.NOTES:
+        job.project.notes_status = Project.NotesStatus.PENDING
+        job.project.save(update_fields=["notes_status"])
     job.state = Job.State.QUEUED
     job.error = ""
     job.save(update_fields=["state", "error", "updated_at"])
@@ -109,7 +189,8 @@ def retry_job(user, job_id):
 def claim_job():
     now = timezone.now()
     eligible = Q(state=Job.State.QUEUED) | Q(state=Job.State.RUNNING, lease_until__lte=now)
-    job = Job.objects.filter(eligible).select_related("project").order_by("created_at").first()
+    priority = Case(When(kind=Job.Kind.NOTES, then=Value(0)), default=Value(1))
+    job = Job.objects.filter(eligible).select_related("project").order_by(priority, "created_at").first()
     if job is None:
         return None
     recovered = job.state == Job.State.RUNNING
@@ -122,7 +203,7 @@ def claim_job():
 
 
 @transaction.atomic
-def finish_job(claim, error=""):
+def finish_job(claim, error="", *, notes_result=None):
     job = Job.objects.select_related("project").get(pk=claim.pk)
     if job.state != Job.State.RUNNING or job.attempts != claim.attempts:
         return
@@ -133,4 +214,31 @@ def finish_job(claim, error=""):
     if job.kind == Job.Kind.PREPARE:
         job.project.state = Project.State.FAILED if error else Project.State.READY
         job.project.save(update_fields=["state"])
+    if job.kind == Job.Kind.NOTES and job.fingerprint == job.project.notes_revision:
+        _record_notes_result(job.project, *notes_result)
     _event(job.project, "Task failed" if error else "Task completed", job=job)
+
+
+def _record_notes_result(project, status, effective):
+    confirmed = status in (Project.NotesStatus.ACTIVE, Project.NotesStatus.INACTIVE)
+    revision = project.notes_revision if confirmed else ""
+    fields = {"notes_status": status, "notes_applied_revision": revision}
+    if effective is not None:
+        fields["notes_effective"] = effective
+    changed = [name for name, value in fields.items() if getattr(project, name) != value]
+    if changed:
+        for name in changed:
+            setattr(project, name, fields[name])
+        project.save(update_fields=changed)
+        _event(project, project.get_notes_status_display())
+
+
+@transaction.atomic
+def finish_notes_reconciliation(snapshot, status, effective):
+    project = Project.objects.get(pk=snapshot.pk)
+    if (
+        project.state != snapshot.state or project.notes_revision != snapshot.notes_revision
+        or project.notes_status == Project.NotesStatus.PENDING
+    ):
+        return
+    _record_notes_result(project, status, effective)

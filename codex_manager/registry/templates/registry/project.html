@@ -31,7 +31,7 @@
           <dt>Notes folder</dt><dd>{{ project.notes_folder|default:'None' }}</dd>
         </div>
         <div>
-          <dt>Requested notes access</dt><dd>{{ project.get_notes_access_display }}{% if project.notes_folder %}<span class="sub">Project folders are awaiting access setup.</span>{% endif %}</dd>
+          <dt>Requested notes access</dt><dd>{{ project.get_notes_access_display }}{% if project.notes_folder and not project.notes_revision %}<span class="sub">Review this request to grant access.</span>{% endif %}</dd>
         </div>
         {% if project.archived_at %}
         <div>
@@ -39,6 +39,11 @@
         </div>
         {% endif %}
       </dl>
+    </section>
+    <section class="section">
+      <h2>Notes access</h2>
+      <p class="sub">{{ project.get_notes_status_display }}. {% if not project.notes_revision %}Review and confirm access before the project can open notes.{% endif %}</p>
+      {% if can_edit_notes %}<p><a class="control" href="{% url 'project-notes' project.slug %}">Review notes access</a></p>{% else %}<p class="sub">Notes access can be changed when the project is ready and no task is in progress.</p>{% endif %}
     </section>
     <section class="section">
       <h2>Recent tasks</h2>
@@ -58,7 +63,7 @@
       </ul>
     </section>
     <section class="section">
-      <h2>Coming later</h2><p class="sub">GitHub clone, project vault access, secrets, environments, and browser access are not available yet.</p>
+      <h2>Coming later</h2><p class="sub">GitHub clone, secrets, environments, and browser access are not available yet.</p>
     </section>
     {% if allow_archive or allow_restore %}
     <section class="section">
