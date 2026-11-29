@@ -1,0 +1,92 @@
+#!/usr/bin/python3 -I
+import json
+import os
+from pathlib import Path
+import pwd
+import stat
+import sys
+from uuid import UUID
+
+
+CODEX = "/usr/local/bin/codex"
+STATE = Path("/var/lib/codex-manager-project-agent")
+PROJECTS = Path("/srv/codex/projects")
+MARKER = "Codex Manager project "
+
+
+def project_account():
+    try:
+        account = pwd.getpwuid(os.getuid())
+    except KeyError:
+        sys.exit("Run this launcher from a Codex Manager project account.")
+    workspace = Path(account.pw_dir)
+    try:
+        project = UUID(account.pw_gecos.removeprefix(MARKER))
+    except ValueError:
+        project = None
+    if (
+        project is None
+        or account.pw_gecos != MARKER + str(project)
+        or account.pw_name != "cm-" + project.hex[:24]
+        or workspace.parent != PROJECTS
+        or not workspace.is_dir()
+        or workspace.resolve() != workspace
+    ):
+        sys.exit("Run this launcher from a Codex Manager project account.")
+    return account, workspace
+
+
+def run_arguments(workspace):
+    paths = {
+        ":minimal": "read",
+        str(Path(CODEX).resolve()): "read",
+        str(workspace): "read",
+        str(workspace / "repos"): "write",
+        str(workspace / "assets"): "write",
+        "/tmp": "write",
+        str(STATE): "deny",
+    }
+    filesystem = ", ".join(f"{json.dumps(path)} = {json.dumps(access)}" for path, access in paths.items())
+    config = [
+        'approval_policy="never"',
+        'default_permissions="project"',
+        'web_search="disabled"',
+        f"permissions.project.filesystem={{{filesystem}}}",
+        "permissions.project.network.enabled=false",
+        'mcp_servers.environments.command="/opt/codex-manager-environments-mcp/bin/python"',
+        'mcp_servers.environments.args=["-I", "/usr/local/libexec/codex-manager-environments-mcp"]',
+        "mcp_servers.environments.required=true",
+        "mcp_servers.environments.tool_timeout_sec=80",
+    ]
+    return [
+        "exec", "--strict-config", "--json", "--skip-git-repo-check", "--cd", str(workspace),
+        *(item for setting in config for item in ("-c", setting)), "-",
+    ]
+
+
+def main():
+    arguments = sys.argv[1:]
+    if arguments not in (["login"], ["login", "--device-auth"], ["login", "status"], ["exec"]):
+        sys.exit("Usage: codex-manager-project {login [--device-auth | status] | exec}")
+    account, workspace = project_account()
+    home = STATE / account.pw_name
+    try:
+        info = home.lstat()
+    except FileNotFoundError:
+        sys.exit("The administrator must create a private Codex state directory.")
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != account.pw_uid or stat.S_IMODE(info.st_mode) != 0o700:
+        sys.exit("The Codex state directory must belong to this project and have mode 0700.")
+    os.chdir(workspace)
+    os.umask(0o077)
+    os.execve(CODEX, [CODEX, *(run_arguments(workspace) if arguments == ["exec"] else arguments)], {
+        "CODEX_HOME": str(home),
+        "HOME": str(workspace),
+        "LANG": "C.UTF-8",
+        "LOGNAME": account.pw_name,
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "USER": account.pw_name,
+    })
+
+
+if __name__ == "__main__":
+    main()

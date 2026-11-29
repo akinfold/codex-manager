@@ -178,7 +178,7 @@ HTTPS connection. The default API port is 8006.
   "tls_server_name": "pve.example.test",
   "ca_file": "/etc/codex-manager/pve-ca.pem",
   "api_token_file": "/etc/codex-manager/proxmox-token",
-  "unix_socket": "/run/private-proxmox/api.sock"
+  "api_host": "192.0.2.10"
 }
 ```
 
@@ -214,6 +214,42 @@ expiry timer retries cleanup when it can reach Proxmox again.
 If a clone response is lost and the guest never appears, the broker keeps
 the slot reserved. Check the Proxmox task history for the token and confirm
 the guest and its volumes are absent before restoring the slot.
+
+## Run Codex as a project account
+
+Install Codex CLI 0.172.0 or a compatible release at `/usr/local/bin/codex`.
+Install the local Environments MCP server on the registry host. It calls the
+same project VM service as `codex-manager-env`. The service identifies the
+project from the caller's Linux UID and checks the owner's creation policy.
+Codex shell commands have no network access. The Environments tools provide
+creation, status, SSH and deletion for that project.
+
+```sh
+sudo apt install python3-venv
+sudo python3 -m venv /opt/codex-manager-environments-mcp
+sudo /opt/codex-manager-environments-mcp/bin/pip install 'mcp==1.30.0'
+sudo install -d /usr/local/libexec
+sudo install -m 0755 deploy/registry/codex-manager-environments-mcp /usr/local/libexec/
+sudo install -m 0755 deploy/registry/codex-manager-project /usr/local/bin/
+```
+
+For a ready project, set `account` to its Codex Manager Linux account. Use
+a separate Codex sign-in for each project. Run the launcher as an
+administrator with permission to switch to that account.
+
+```sh
+sudo install -d -m 0711 /var/lib/codex-manager-project-agent
+sudo install -d -m 0700 -o "$account" "/var/lib/codex-manager-project-agent/$account"
+sudo -u "$account" /usr/local/bin/codex-manager-project login --device-auth
+printf '%s\n' 'Use the Environments status tool to check this project.' \
+    | sudo -u "$account" /usr/local/bin/codex-manager-project exec
+```
+
+The launcher reads the task from standard input and writes Codex JSON events
+to standard output. Codex starts in the project workspace with write access
+to `repos/` and `assets/`. Its sign-in and session files stay outside the
+shell sandbox. The VM service keeps the Proxmox token and guest SSH keys
+under its own Linux account.
 
 ## Connect an Obsidian test vault
 
