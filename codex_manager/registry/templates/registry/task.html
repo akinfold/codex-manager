@@ -17,10 +17,25 @@
     <div class="row">
       <a class="control" href="{% url 'task' job.id %}">Refresh status</a>{% if can_retry %}
       <form method="post" action="{% url 'task-retry' job.id %}">
-        {% csrf_token %}<button class="control primary" type="submit">Retry task</button>
+        {% csrf_token %}<button class="control primary" type="submit">{% if job.kind == "clone" %}Retry clone{% else %}Retry task{% endif %}</button>
       </form>
       {% endif %}
     </div>
+    {% if job.kind == "clone" %}
+    <p><code>{{ job.checkout.full_name }}</code></p>
+    {% if job.state == "failed" %}
+    {% if job.checkout.access_restored %}<p class="notice">Access restored</p>{% endif %}
+    <div class="row">
+      <a class="control" href="https://github.com/settings/installations" rel="noreferrer">GitHub App settings</a>
+      <form method="post" action="{% url 'repository-recheck' job.id %}">
+        {% csrf_token %}<button type="submit" class="control">Recheck repository access</button>
+      </form>
+    </div>
+    {% endif %}
+    {% endif %}
+    {% if job.kind == "diagnostic" and job.state == "waiting" %}
+    <p><a class="control" href="{% url 'project-secrets' job.project.slug %}">Add secret</a></p>
+    {% endif %}
     {% if job.kind == 'notes' %}<p class="sub">Current knowledge access · {{ job.project.get_notes_status_display }}</p>{% endif %}
     {% if job.is_pending %}<p class="sub">Refresh to check the latest status.</p>{% endif %}{% if job.error %}
     <div class="notice danger">

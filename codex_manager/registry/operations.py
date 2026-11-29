@@ -6,7 +6,7 @@ from django.db.models import Case, Q, Value, When
 from django.utils import timezone
 
 from . import notes_policy
-from .models import Event, Job, Project
+from .models import Event, Job, Project, RepositoryCheckout, TestEnvironment
 
 PENDING = (Job.State.QUEUED, Job.State.RUNNING)
 LEASE = timedelta(seconds=90)
@@ -17,7 +17,10 @@ class OperationConflict(Exception):
 
 
 def has_pending_jobs(project):
-    return project.jobs.filter(state__in=PENDING).exists()
+    jobs = project.jobs.filter(state__in=PENDING)
+    if project.state != Project.State.READY:
+        jobs = jobs.exclude(kind=Job.Kind.CLONE)
+    return jobs.exists()
 
 
 def _project_for(user, project_id):
@@ -47,11 +50,22 @@ def create_project(user, data):
         raise OperationConflict("This project path is already in use.")
     project = Project.objects.create(
         owner=user, request_key=data["idempotency_key"], name=data["name"], slug=data["slug"],
-        github_repositories=data["github_repositories"], notes_folder=data["notes_folder"],
+        github_repositories=[repo["full_name"] for repo in data["github_repositories"]],
+        notes_folder=data["notes_folder"],
         notes_access=data["notes_access"],
     )
     job = Job.objects.create(project=project, requested_by=user, kind=Job.Kind.PREPARE)
     _event(project, "Project preparation queued", actor=user, job=job)
+    for repository in data["github_repositories"]:
+        clone = Job.objects.create(
+            project=project, requested_by=user, kind=Job.Kind.CLONE,
+            fingerprint=str(repository["id"]),
+        )
+        RepositoryCheckout.objects.create(
+            job=clone, repository_id=repository["id"], full_name=repository["full_name"],
+            private=repository["private"],
+        )
+        _event(project, "Repository clone queued", actor=user, job=clone)
     return project
 
 
@@ -125,6 +139,8 @@ def set_archived(user, project_id, archived):
         return
     if project.state != source or has_pending_jobs(project):
         raise OperationConflict("Wait for project setup and pending tasks to finish.")
+    if archived and project.environments.exclude(state=TestEnvironment.State.DELETED).exists():
+        raise OperationConflict("Delete the test VM before archiving this project.")
     project.state = target
     project.archived_at = timezone.now() if archived else None
     project.save(update_fields=["state", "archived_at"])
@@ -154,7 +170,13 @@ def queue_cleanup(user, project_id, fingerprint):
 
 
 def can_retry_job(job):
-    if job.state != Job.State.FAILED or has_pending_jobs(job.project):
+    if job.state != Job.State.FAILED or job.kind == Job.Kind.DIAGNOSTIC:
+        return False
+    if job.kind == Job.Kind.CLONE:
+        return job.project.state == Project.State.READY and (
+            not job.error.startswith("GitHub access was denied.") or job.checkout.access_restored
+        )
+    if job.project.jobs.filter(state__in=PENDING).exclude(kind=Job.Kind.CLONE).exists():
         return False
     required_state = Project.State.FAILED if job.kind == Job.Kind.PREPARE else Project.State.READY
     if job.kind == Job.Kind.NOTES:
@@ -176,6 +198,8 @@ def retry_job(user, job_id):
     if job.kind == Job.Kind.NOTES:
         job.project.notes_status = Project.NotesStatus.PENDING
         job.project.save(update_fields=["notes_status"])
+    if job.kind == Job.Kind.CLONE:
+        RepositoryCheckout.objects.filter(job=job).update(access_restored=False)
     job.state = Job.State.QUEUED
     job.error = ""
     job.save(update_fields=["state", "error", "updated_at"])
@@ -190,6 +214,7 @@ def claim_job():
     now = timezone.now()
     eligible = Q(state=Job.State.QUEUED) | Q(state=Job.State.RUNNING, lease_until__lte=now)
     priority = Case(When(kind=Job.Kind.NOTES, then=Value(0)), default=Value(1))
+    eligible &= ~Q(kind=Job.Kind.CLONE) | Q(project__state=Project.State.READY)
     job = Job.objects.filter(eligible).select_related("project").order_by(priority, "created_at").first()
     if job is None:
         return None

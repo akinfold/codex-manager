@@ -6,14 +6,18 @@ from django.contrib.auth.decorators import login_required, permission_required
 from django.contrib.auth.views import LoginView, LogoutView
 from django.core import signing
 from django.db.models import OuterRef, Q, Subquery
+from django.utils import timezone
+from django.views.decorators.debug import sensitive_post_parameters
 from django.http import FileResponse, Http404, HttpResponseNotAllowed
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST, require_safe
 
-from . import files, notes_policy, obsidian_sync, operations
-from .forms import NewProjectForm, NotesPolicyForm
-from .models import Job, Project
+from . import files, notes_policy, obsidian_sync, operations, resources
+from .forms import NewProjectForm, NotesPolicyForm, SecretGrantForm
+from .github_app import GithubError
+from .models import Job, Project, SecretGrant, TestEnvironment
+from .secret_runtime import SecretRuntimeError
 
 
 def project_access(view):
@@ -64,8 +68,12 @@ def projects(request):
 
 @project_access
 def new_project(request):
+    repositories, github_error = (
+        resources.check_github(request.user)
+        if request.method != "POST" or request.POST.getlist("github_repositories") else ([], "")
+    )
     if request.method == "POST":
-        form = NewProjectForm(request.POST)
+        form = NewProjectForm(request.POST, repositories=repositories)
         if form.is_valid():
             try:
                 project = operations.create_project(request.user, form.cleaned_data)
@@ -75,22 +83,29 @@ def new_project(request):
                 job = project.jobs.get(kind=Job.Kind.PREPARE)
                 return redirect("task", job.id)
     elif request.method in {"GET", "HEAD"}:
-        form = NewProjectForm(initial={"idempotency_key": uuid4()})
+        form = NewProjectForm(initial={"idempotency_key": uuid4()}, repositories=repositories)
     else:
         return HttpResponseNotAllowed(["GET", "HEAD", "POST"])
-    return render(request, "registry/new.html", {"form": form})
+    return render(request, "registry/new.html", {
+        "form": form, "github_error": github_error,
+    })
 
 
 @project_access
 @require_safe
 def project_detail(request, slug):
     project = _project(request.user, slug)
+    active_environment = project.environments.exclude(state=TestEnvironment.State.DELETED).exists()
     return render(request, "registry/project.html", {
         "project": project,
         "jobs": project.jobs.all()[:15],
         "can_browse": _can_browse(project),
         "can_edit_notes": project.state == Project.State.READY and not operations.has_pending_jobs(project),
-        "allow_archive": project.state == Project.State.READY and not operations.has_pending_jobs(project),
+        "allow_archive": (
+            project.state == Project.State.READY and not operations.has_pending_jobs(project)
+            and not active_environment
+        ),
+        "active_environment": active_environment,
         "allow_restore": project.state == Project.State.ARCHIVED,
     })
 
@@ -278,7 +293,8 @@ def retry_task(request, job_id):
 @project_access
 @require_GET
 def connections(request):
-    return render(request, "registry/connections.html", {"obsidian": obsidian_sync.read_report()})
+    repositories, github_error = resources.check_github(request.user)
+    return render(request, "registry/connections.html", {"github_error": github_error, "github_repository_count": len(repositories), "obsidian": obsidian_sync.read_report()})
 
 
 def _error(request, status, title, detail):
@@ -305,3 +321,108 @@ def server_error(request):
 
 def csrf_error(request, reason=""):
     return _error(request, 403, "Form expired", "Open the form again before submitting it.")
+
+
+@project_access
+@require_POST
+def repository_recheck(request, job_id):
+    job = _job(request.user, job_id)
+    try:
+        resources.recheck_repository(job, request.user)
+    except (operations.OperationConflict, GithubError) as error:
+        messages.error(request, str(error))
+    else:
+        messages.success(request, "Access restored. You can retry this clone.")
+    return redirect("task", job.id)
+
+
+@project_access
+@require_safe
+def environments(request, slug):
+    project = _project(request.user, slug)
+    return render(request, "registry/environments.html", {
+        "project": project, "available": resources.lab_installed(),
+        "environment": project.environments.exclude(state=TestEnvironment.State.DELETED).first(),
+        "deleted": project.environments.filter(state=TestEnvironment.State.DELETED)[:5],
+    })
+
+
+@project_access
+@require_POST
+def environment_create(request, slug):
+    project = _project(request.user, slug)
+    try:
+        resources.queue_environment(project)
+    except operations.OperationConflict as error:
+        messages.error(request, str(error))
+    return redirect("project-environments", slug)
+
+
+@project_access
+@require_POST
+def environment_delete(request, slug, environment_id):
+    project = _project(request.user, slug)
+    environment = get_object_or_404(project.environments, pk=environment_id)
+    if request.POST.get("confirm") != "yes":
+        messages.error(request, "Confirm deletion before requesting it.")
+    else:
+        resources.request_deletion(environment)
+    return redirect("project-environments", slug)
+
+
+@project_access
+@require_POST
+def diagnostic_create(request, slug):
+    project = _project(request.user, slug)
+    try:
+        resources.create_diagnostic(project, request.user)
+    except operations.OperationConflict as error:
+        messages.error(request, str(error))
+    return redirect("project-secrets", slug)
+
+
+@sensitive_post_parameters("value")
+@project_access
+def project_secrets(request, slug):
+    project = _project(request.user, slug)
+    ready = project.state == Project.State.READY and resources.secret_configured()
+    waiting = project.jobs.filter(kind=Job.Kind.DIAGNOSTIC, state=Job.State.WAITING)
+    grants = SecretGrant.objects.filter(job__project=project).select_related("job", "environment")
+    targets = []
+    if resources.host_configured(project.pk):
+        targets.append((resources.HOST_TARGET, "Test host diagnostic"))
+    targets.extend(
+        (str(vm.pk), "Temporary Linux VM") for vm in project.environments.filter(
+            state=TestEnvironment.State.READY, expires_at__gt=timezone.now(),
+        ).exclude(ssh={})
+    )
+    if request.method == "POST":
+        if not request.is_secure() or not ready:
+            return _error(request, 403, "Secret entry unavailable", "Open the registry over HTTPS to grant a secret.")
+        form = SecretGrantForm(request.POST, jobs=waiting, targets=targets)
+        if form.is_valid():
+            try:
+                grant = resources.store_grant(project, request.user, form.cleaned_data)
+            except (operations.OperationConflict, SecretRuntimeError, OSError):
+                form.add_error(None, "Could not grant the secret. Verify the selected task and environment, then re-enter it.")
+            else:
+                messages.success(request, "Secret granted to the selected diagnostic.")
+                return redirect("task", grant.job_id)
+    elif request.method in {"GET", "HEAD"}:
+        form = SecretGrantForm(jobs=waiting, targets=targets)
+    else:
+        return HttpResponseNotAllowed(["GET", "HEAD", "POST"])
+    return render(request, "registry/secrets.html", {
+        "project": project, "ready": ready, "secure": request.is_secure(), "form": form,
+        "waiting": waiting.exists(), "targets": bool(targets), "grants": grants.order_by("-created_at"),
+    })
+
+
+@project_access
+@require_POST
+def secret_revoke(request, slug, grant_id):
+    project = _project(request.user, slug)
+    grant = get_object_or_404(SecretGrant, job__project=project, pk=grant_id)
+    resources.clear_grant(grant.pk, SecretGrant.State.REVOKED)
+    messages.success(request, "Secret revoked.")
+    return redirect("project-secrets", slug)

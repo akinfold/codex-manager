@@ -36,7 +36,7 @@ class RegistryTests(TestCase):
         self.client.force_login(self.owner)
         self.data = {
             "name": "Example project", "slug": "new", "idempotency_key": uuid4(),
-            "github_repositories": "example-org/example-repo\nExample-Org/example-repo",
+            "github_repositories": [],
             "notes_folder": "Projects/Example", "notes_access": "read",
         }
 
@@ -125,19 +125,18 @@ class RegistryTests(TestCase):
         self.assertContains(current, "Another owner’s project")
         self.assertNotContains(current, "Private second project")
 
-    def test_create_tracks_one_task_and_retains_source_selections(self):
+    def test_create_tracks_one_task_and_retains_knowledge_selection(self):
         self.assertContains(self.client.get(reverse("project-new")), 'lang="en"')
         project, task = self.create_project()
         duplicate = self.client.post(reverse("project-new"), self.data)
         self.assertRedirects(duplicate, reverse("task", args=[task.id]))
         self.assertEqual(Project.objects.count(), 1)
         self.assertEqual(Job.objects.count(), 1)
-        self.assertEqual(project.github_repositories, ["example-org/example-repo"])
+        self.assertEqual(project.github_repositories, [])
         self.assertEqual(project.notes_folder, "Projects/Example")
         self.assertEqual(project.notes_access, "read")
         detail = self.client.get(reverse("project", args=[project.slug]))
         self.assertContains(detail, "Example project")
-        self.assertContains(detail, "example-org/example-repo")
 
     def test_connections_show_only_a_recent_success_as_in_sync(self):
         with TemporaryDirectory() as temporary:
@@ -159,9 +158,9 @@ class RegistryTests(TestCase):
 
     def test_source_paths_are_validated(self):
         response = self.client.post(reverse("project-new"), {
-            **self.data, "github_repositories": "https://example.org/owner/repo", "notes_folder": "../outside",
+            **self.data, "github_repositories": ["https://example.org/owner/repo"], "notes_folder": "../outside",
         })
-        self.assertContains(response, "Enter each repository as owner/repository.")
+        self.assertContains(response, "Select a valid choice")
         self.assertContains(response, "Enter a folder path relative to the vault.")
         self.assertFalse(Project.objects.exists())
 

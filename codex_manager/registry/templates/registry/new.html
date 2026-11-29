@@ -22,7 +22,7 @@
       </div>
       {% endif %}{% else %}
       <div class="field">
-        <label for="{{ field.id_for_label }}">{{ field.label }}{% if not field.field.required %} <span class="sub">(optional)</span>{% endif %}</label>{{ field }}{% if field.name == 'github_repositories' %}<p class="help">One repository per line, in organization/name format.</p>{% elif field.name == 'notes_folder' %}<p class="help">Enter a vault-relative folder to save an access request. Review and apply it after project setup; no access is granted during creation.</p>{% elif field.name == 'slug' %}<p class="help">Leave blank to generate one from the project name.</p>{% elif field.help_text %}<p class="help">{{ field.help_text }}</p>{% endif %}{% if field.errors %}
+        <label for="{{ field.id_for_label }}">{{ field.label }}{% if not field.field.required %} <span class="sub">(optional)</span>{% endif %}</label>{{ field }}{% if field.name == 'github_repositories' %}<p class="help">{% if github_error %}{{ github_error }} <a href="{% url 'connections' %}">Open Connections</a>{% else %}Select up to 20 repositories to clone after project setup.{% endif %}</p>{% elif field.name == 'notes_folder' %}<p class="help">Enter a vault-relative folder to save an access request. Review and apply it after project setup; no access is granted during creation.</p>{% elif field.name == 'slug' %}<p class="help">Leave blank to generate one from the project name.</p>{% elif field.help_text %}<p class="help">{{ field.help_text }}</p>{% endif %}{% if field.errors %}
         <div class="form-errors">
           {{ field.errors }}
         </div>

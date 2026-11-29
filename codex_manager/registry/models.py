@@ -58,10 +58,13 @@ class Project(models.Model):
 class Job(models.Model):
     class Kind(models.TextChoices):
         PREPARE = "prepare", "Prepare project"
+        CLONE = "clone", "Clone GitHub repository"
+        DIAGNOSTIC = "diagnostic", "Run secret diagnostic"
         CLEAN_ASSETS = "clean_assets", "Clean assets"
         NOTES = "notes", "Update knowledge access"
 
     class State(models.TextChoices):
+        WAITING = "waiting", "Waiting for a secret"
         QUEUED = "queued", "Queued"
         RUNNING = "running", "In progress"
         COMPLETED = "completed", "Completed"
@@ -106,3 +109,56 @@ class Event(models.Model):
 
     def __str__(self):
         return self.label
+
+
+class RepositoryCheckout(models.Model):
+    job = models.OneToOneField(Job, on_delete=models.PROTECT, related_name="checkout")
+    repository_id = models.PositiveBigIntegerField()
+    full_name = models.CharField(max_length=141)
+    private = models.BooleanField()
+    access_restored = models.BooleanField(default=False)
+
+
+class TestEnvironment(models.Model):
+    class State(models.TextChoices):
+        PROVISIONING = "provisioning", "Creating"
+        READY = "ready", "SSH verified"
+        DELETING = "deleting", "Deleting"
+        DELETED = "deleted", "Deleted"
+        FAILED = "failed", "Needs attention"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="environments")
+    state = models.CharField(max_length=12, choices=State, default=State.PROVISIONING)
+    external_id = models.CharField(max_length=128, blank=True)
+    ssh = models.JSONField(default=dict, blank=True)
+    expires_at = models.DateTimeField()
+    next_check_at = models.DateTimeField()
+    error = models.CharField(max_length=240, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project"], condition=~models.Q(state="deleted"),
+                name="one_active_test_environment",
+            ),
+        ]
+
+
+class SecretGrant(models.Model):
+    class State(models.TextChoices):
+        ACTIVE = "active", "Granted"
+        REVOKED = "revoked", "Revoked"
+        EXPIRED = "expired", "Expired"
+        USED = "used", "Finished"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    job = models.OneToOneField(Job, on_delete=models.PROTECT, related_name="secret_grant")
+    environment = models.ForeignKey(TestEnvironment, null=True, on_delete=models.PROTECT)
+    name = models.CharField(max_length=64)
+    started_at = models.DateTimeField(null=True)
+    state = models.CharField(max_length=8, choices=State, default=State.ACTIVE)
+    expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)

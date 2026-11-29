@@ -25,7 +25,7 @@ jobs:
       - name: Install test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libjs-jquery python3-django python3-websockets python3-whitenoise
+          sudo apt-get install -y --no-install-recommends libjs-jquery python3-cryptography python3-django python3-websockets python3-whitenoise
 
       - name: Run unit tests
         run: /usr/bin/python3 -B -m unittest discover -s tests

@@ -8,7 +8,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db import close_old_connections
 
-from ... import notes_policy
+from ... import notes_policy, resources
 from ...models import Job, Project
 from ...operations import claim_job, finish_job, finish_notes_reconciliation
 
@@ -66,6 +66,10 @@ def reconcile_notes():
 def perform(job):
     command = ["/usr/bin/sudo", "-n", "--", settings.PROJECT_HELPER]
     project = job.project
+    if job.kind == Job.Kind.CLONE:
+        return resources.clone_repository(job)
+    if job.kind == Job.Kind.DIAGNOSTIC:
+        return resources.run_diagnostic(job)
     if job.kind == Job.Kind.PREPARE:
         command.extend(["prepare", project.slug, str(project.id)])
         failure = "Could not prepare the workspace. Check the host setup and retry this task."
@@ -110,6 +114,8 @@ class Command(BaseCommand):
                     finish_job(job, result.error, notes_result=(result.status, result.effective))
                 elif job:
                     finish_job(job, perform(job))
+                resources.expire_grants()
+                resources.reconcile_environment()
                 if options["once"]:
                     return
                 if time.monotonic() >= next_recheck:

@@ -15,6 +15,7 @@
   </div>
   <nav class="tabs" aria-label="Project navigation">
     <a href="{% url 'project' project.slug %}" aria-current="page">Overview</a>{% if can_browse %}<a href="{% url 'project-files' project.slug %}">Files</a><a href="{% url 'project-assets' project.slug %}">Assets</a>{% else %}<span>Files unavailable</span><span>Assets unavailable</span>{% endif %}
+  <a href="{% url 'project-secrets' project.slug %}">Secrets</a><a href="{% url 'project-environments' project.slug %}">Environments</a>
   </nav>
   <div class="project-panel stack">
     <section class="section">
@@ -62,9 +63,8 @@
         {% endfor %}
       </ul>
     </section>
-    <section class="section">
-      <h2>Coming later</h2><p class="sub">GitHub clone, secrets, environments, and browser access are not available yet.</p>
-    </section>
+    {% if active_environment %}<section class="section"><p class="sub">Delete the <a href="{% url 'project-environments' project.slug %}">test VM</a> before archiving this project.</p>
+    </section>{% endif %}
     {% if allow_archive or allow_restore %}
     <section class="section">
       <h2>Project state</h2>{% if allow_archive %}<p class="sub">Move this project to Archived and keep its files.</p>

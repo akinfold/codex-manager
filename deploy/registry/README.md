@@ -2,8 +2,9 @@
 
 The registry manages project workspaces. Owners can create and archive
 projects, track tasks, download files and clear temporary assets. GitHub
-repository and Obsidian folder choices are saved with each project. The
-registry UI shows when a connection is unavailable.
+repositories can be selected during project creation and cloned by the
+worker. The registry also manages Obsidian folder access, diagnostic secret
+grants, and requests to a test VM broker.
 
 Use a dedicated Ubuntu 26.04 LTS host with local storage and POSIX ACL support.
 The registry listens on loopback. Connect through an SSH local forward.
@@ -15,7 +16,8 @@ Run the following commands from a trusted checkout of this repository. Use
 these account and directory commands for a first install.
 
 ```sh
-sudo apt install acl gunicorn libjs-jquery python3-django python3-whitenoise sudo
+sudo apt install acl git gunicorn libjs-jquery openssh-client openssl python3-cryptography \
+    python3-django python3-whitenoise sudo
 sudo groupadd --system codex-manager-registry
 for account in codex-manager-registry codex-manager-worker; do
     sudo useradd --system --gid codex-manager-registry --no-create-home \
@@ -82,6 +84,61 @@ sudo journalctl -u codex-manager-registry.service -u codex-manager-registry-work
 
 Stopping the services keeps the database and workspaces on disk. Archiving a
 project moves it to the Archived list and keeps its files downloadable.
+
+## Connect a GitHub App
+
+Install a private GitHub App on the selected repositories. Grant **Contents**
+read access and keep the App signing key outside the repository. The registry
+uses one installation for one owner. Set these variables in systemd drop-ins
+for both registry services:
+
+- `CODEX_MANAGER_GITHUB_OWNER_ID` is the owner's numeric Django user ID.
+- `CODEX_MANAGER_GITHUB_APP_ID` and `CODEX_MANAGER_GITHUB_INSTALLATION_ID`
+  identify the App and its installation.
+- `CODEX_MANAGER_GITHUB_PRIVATE_KEY_PATH` is the path to the PEM key. Use a
+  private systemd credential for each service and set this variable to its
+  credential path. The process must own the credential and be its only reader.
+- `CODEX_MANAGER_GITHUB_STAGING_ROOT` is `/srv/codex/projects/.github-staging`.
+  Create it on the workspace filesystem with mode `0700`, owned by
+  `codex-manager-worker`.
+
+Open **Connections** to check the installation. Select repositories in **New
+project**. Each checkout has its own task and appears under
+`repos/github-<repository-id>/` after setup. If a task reports an access error,
+restore access in GitHub, then select **Recheck repository access** followed by
+**Retry clone**. The registry currently supports clone.
+
+## Grant a diagnostic secret
+
+Serve the registry over HTTPS with secure cookies enabled. The default
+loopback HTTP listener does not accept secret values. Create
+`/var/lib/codex-manager-registry/secrets` with mode `2770` and group
+`codex-manager-registry`. Load the same Fernet `secret-key` systemd credential
+in both services. Keep its backup separate from the registry state. Load
+`diagnostic-ssh-key` in the worker only.
+
+Enroll the matching public key on the diagnostic target under a dedicated
+unprivileged account. Install `codex_manager/registry/secret_runtime.py` as
+`/usr/local/libexec/codex-manager-secret-runner`, owned by root with mode
+`0755`. The target needs Python and `python3-cryptography`. Restrict this
+public key to the runner command `--remote-runner` and disable forwarding
+and PTY allocation.
+
+In a ready project, open **Secrets**, create a diagnostic task, and select the
+task, verified target, and expiry. The fixed diagnostic receives the secret
+over SSH stdin and reports its status. **Revoke secret** closes an active
+lease. Keep provider credentials short-lived and scoped to the test.
+
+## Connect a test VM broker
+
+Install a trusted executable at `/usr/local/libexec/codex-manager-labctl`.
+It must implement the version 1 JSON contract in
+[`lab_provider.py`](../../codex_manager/registry/lab_provider.py).
+The broker owns infrastructure credentials, lifecycle reconciliation,
+expiry, and SSH verification. It must independently reject changes to
+resources outside each project and request. The registry allows one
+temporary Linux VM per project. The test fixture under `tests/` simulates
+broker responses and cannot provision a VM.
 
 ## Connect an Obsidian test vault
 

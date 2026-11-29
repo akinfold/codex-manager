@@ -1,0 +1,38 @@
+{% extends 'registry/base.html' %}
+{% block title %}Environments · {{ project.name }}{% endblock %}
+{% block nav_projects %}aria-current="page"{% endblock %}
+{% block content %}
+  <a class="back" href="{% url 'project' project.slug %}">← {{ project.name }}</a>
+  <div class="page-header"><h1>Environments</h1></div>
+  <div class="project-panel stack">
+    <section class="section">
+      <h2>Temporary Linux VM</h2>
+      {% if not available %}<p class="notice">The test VM broker is unavailable on this host.</p>{% endif %}
+      {% if environment %}
+      <dl class="details">
+        <div><dt>Status</dt><dd>{% if environment.state == 'ready' and not environment.ssh %}Verification required{% else %}{{ environment.get_state_display }}{% endif %}</dd></div>
+        <div><dt>Expires</dt><dd>{{ environment.expires_at }}</dd></div>
+        {% if environment.ssh %}<div><dt>Verified SSH endpoint</dt><dd><code>{{ environment.ssh.username }}@{{ environment.ssh.host }}:{{ environment.ssh.port }}</code></dd></div>{% endif %}
+      </dl>
+      {% if environment.error %}<p class="notice danger">{{ environment.error }}</p>{% endif %}
+      {% if environment.state != 'deleting' %}
+      <form method="post" action="{% url 'environment-delete' project.slug environment.id %}" class="stack">
+        {% csrf_token %}
+        <label><input type="checkbox" name="confirm" value="yes" required> Delete the temporary VM and revoke its secrets.</label>
+        <div><button type="submit" class="control">Delete test VM</button></div>
+      </form>
+      {% endif %}
+      {% elif available and project.state == 'ready' %}
+      <p class="sub">The VM expires one hour after you request it. Each project can have one test VM at a time.</p>
+      <form method="post" action="{% url 'environment-create' project.slug %}">
+        {% csrf_token %}<button type="submit" class="control primary">Create test VM</button>
+      </form>
+      {% endif %}
+    </section>
+    {% if deleted %}
+    <section class="section"><h2>Recently deleted</h2>
+      <ul class="items">{% for vm in deleted %}<li>Temporary Linux VM · requested {{ vm.created_at }}</li>{% endfor %}</ul>
+    </section>
+    {% endif %}
+  </div>
+{% endblock %}

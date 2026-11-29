@@ -12,9 +12,9 @@
   <ul class="items resource-list">
     <li>
       <div class="resource-name">
-        <strong>GitHub</strong><span class="sub">Repository connection is not available yet.</span>
+        <strong>GitHub</strong><span class="sub">{% if github_error %}{{ github_error }}{% else %}{{ github_repository_count }} accessible repositories.{% endif %}</span>
       </div>
-      <span class="status">Unavailable</span>
+      <a class="control" href="https://github.com/settings/installations" rel="noreferrer">GitHub App settings</a>
     </li>
     <li>
       <div class="resource-name">

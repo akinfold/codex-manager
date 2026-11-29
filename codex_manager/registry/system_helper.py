@@ -1,4 +1,5 @@
 #!/usr/bin/python3 -I
+import ctypes
 import fcntl
 import grp
 import hashlib
@@ -202,8 +203,43 @@ def _clean(workspace, project_id, gid, job_id, expected):
         shutil.rmtree(retired)
 
 
+def _publish_checkout(workspace, project_id, repository_id, gid, *, check_only):
+    _check_workspace(workspace, project_id)
+    name = f"github-{repository_id}"
+    key = f"{project_id.hex}-{repository_id}"
+    staging = PROJECTS / ".github-staging"
+    receipts = PROJECTS / ".github-receipts"
+    receipts.mkdir(mode=0o700, exist_ok=True)
+    record = receipts / key
+    with directory(workspace / "repos") as repos_fd:
+        try:
+            current = os.stat(name, dir_fd=repos_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            current = None
+        if current is not None:
+            expected = f"{current.st_dev}:{current.st_ino}\n"
+            return 0 if stat.S_ISDIR(current.st_mode) and record.is_file() and record.read_text() == expected else 1
+        if check_only:
+            return 1
+        uid = _account(project_id, workspace)
+        with directory(staging) as staging_fd, directory(staging / key) as checkout:
+            info = os.fstat(checkout)
+            # The staging parent is accessible only to the trusted worker.
+            subprocess.run(
+                ["/usr/bin/chown", "-hR", "--", f"{uid}:{gid}", str(staging / key)],
+                check=True,
+            )
+            os.fchmod(checkout, 0o2750)
+            record.write_text(f"{info.st_dev}:{info.st_ino}\n")
+            rename = ctypes.CDLL(None, use_errno=True).renameat2
+            rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+            rename.restype = ctypes.c_int
+            if rename(staging_fd, os.fsencode(key), repos_fd, os.fsencode(name), 1) != 0:
+                return 1
+    return 0
+
 def main(args):
-    if os.geteuid() != 0 or len(args) not in {3, 5}:
+    if os.geteuid() != 0 or len(args) not in {3, 4, 5}:
         return 2
     action, slug, project_key, *extra = args
     if len(slug) > 48 or not SLUG_PATTERN.fullmatch(slug):
@@ -225,6 +261,13 @@ def main(args):
             elif action == "notes" and not extra:
                 _check_workspace(workspace, project_id)
                 return notes_mounts.apply(workspace, project_id, sys.stdin.buffer)
+            elif (
+                action in {"check-checkout", "publish-checkout"} and len(extra) == 1
+                and re.fullmatch(r"[1-9][0-9]{0,18}", extra[0])
+            ):
+                return _publish_checkout(
+                    workspace, project_id, extra[0], gid, check_only=action == "check-checkout",
+                )
             elif action == "clean-assets" and len(extra) == 2 and re.fullmatch(r"[0-9a-f]{64}", extra[1]):
                 _clean(workspace, project_id, gid, UUID(extra[0]), extra[1])
             else:

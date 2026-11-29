@@ -1,0 +1,90 @@
+#!/usr/bin/python3
+"""Synthetic protocol fixture. It stores receipts and never creates a VM."""
+
+import base64
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import sqlite3
+import sys
+from uuid import UUID, NAMESPACE_URL, uuid5
+
+
+FIELDS = {"version", "action", "project_id", "request_id", "profile", "external_id"}
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError
+        result[key] = value
+    return result
+
+
+def run(database, raw):
+    data = json.loads(raw, object_pairs_hook=unique_object)
+    if not isinstance(data, dict):
+        raise ValueError
+    action = data.get("action")
+    if action not in ("create", "reconcile", "delete"):
+        raise ValueError
+    if set(data) != FIELDS | ({"expires_at"} if action == "create" else set()):
+        raise ValueError
+    if type(data["version"]) is not int or data["version"] != 1 or data["profile"] != "linux-test":
+        raise ValueError
+    for field in ("project_id", "request_id"):
+        if str(UUID(data[field])) != data[field]:
+            raise ValueError
+    project, request = data["project_id"], data["request_id"]
+    identifier = "fixture-" + str(uuid5(NAMESPACE_URL, project + "/" + request))
+    if data["external_id"] is not None and data["external_id"] != identifier:
+        raise ValueError
+    if action == "delete" and data["external_id"] is None:
+        raise ValueError
+    expiry = None
+    if action == "create":
+        expiry = datetime.fromisoformat(data["expires_at"])
+        if expiry.utcoffset() is None:
+            raise ValueError
+        expiry = expiry.astimezone(timezone.utc)
+    now = datetime.now(timezone.utc)
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE TABLE IF NOT EXISTS resources (project TEXT, request TEXT, external_id TEXT UNIQUE NOT NULL, state TEXT NOT NULL, expires_at TEXT, PRIMARY KEY (project, request))")
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute("SELECT external_id, state, expires_at FROM resources WHERE project=? AND request=?", (project, request)).fetchone()
+        if row is None:
+            if action == "delete":
+                raise ValueError
+            connection.execute("INSERT INTO resources VALUES (?, ?, ?, 'absent', NULL)", (project, request, identifier))
+            state, stored_expiry = "absent", None
+        else:
+            recorded_id, state, stored_expiry = row
+            if recorded_id != identifier:
+                raise ValueError
+        if stored_expiry and datetime.fromisoformat(stored_expiry) <= now:
+            state = "deleted"
+        if action == "create" and state != "deleted":
+            if stored_expiry and datetime.fromisoformat(stored_expiry) != expiry:
+                raise ValueError
+            stored_expiry = expiry.isoformat()
+            state = "ready" if expiry > now else "deleted"
+        if action == "delete":
+            state = "deleted"
+        connection.execute("UPDATE resources SET state=?, expires_at=? WHERE project=? AND request=? AND external_id=?", (state, stored_expiry, project, request, identifier))
+    key = base64.b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + b"f" * 32).decode()
+    return {"version": 1, "project_id": project, "request_id": request, "profile": "linux-test", "external_id": identifier, "state": state,
+            "ssh": {"host": "127.0.0.1", "port": 2222, "username": "fixture", "host_key": "ssh-ed25519 " + key} if state == "ready" else None}
+
+
+if __name__ == "__main__":
+    try:
+        if len(sys.argv) != 2 or not Path(sys.argv[1]).is_absolute():
+            raise ValueError
+        raw = sys.stdin.buffer.read(4097)
+        if len(raw) > 4096:
+            raise ValueError
+        result = run(sys.argv[1], raw)
+    except (ValueError, TypeError, KeyError, sqlite3.Error, OSError):
+        sys.exit(1)
+    sys.stdout.write(json.dumps(result, separators=(",", ":")))
