@@ -26,6 +26,7 @@ AGENT_GUIDE = """# Project workspace
 - Use `assets/` for temporary files. The owner can clear this directory.
 - Use connections and tools authorized for this project. Connection status is in Codex Manager.
 - If a tool requests a manual sign-in, tell the owner which task needs attention.
+- For a temporary Linux VM, use `codex-manager-env create`, `status`, `ssh -- COMMAND`, and `delete`. The owner controls VM creation in Environments.
 """
 
 

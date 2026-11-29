@@ -1,0 +1,18 @@
+[Unit]
+Description=Codex Manager project VM request
+
+[Service]
+User=codex-manager-worker
+Group=codex-manager-registry
+WorkingDirectory=/opt/codex-manager-registry
+Environment=DJANGO_SETTINGS_MODULE=codex_manager.registry.settings
+EnvironmentFile=/etc/codex-manager/environment-agent.env
+ExecStart=/usr/bin/python3 -B -c 'import django; django.setup(); from codex_manager.registry.environment_agent import serve; serve()'
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+RuntimeMaxSec=70
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes

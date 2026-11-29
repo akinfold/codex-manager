@@ -140,6 +140,81 @@ resources outside each project and request. The registry allows one
 temporary Linux VM per project. The test fixture under `tests/` simulates
 broker responses and cannot provision a VM.
 
+### Proxmox VE
+
+Use a dedicated cloud-init Linux template with OpenSSH and the QEMU Guest
+Agent. Give it a single NIC on an isolated bridge and remove inherited
+credentials and custom cloud-init scripts. Reserve VM IDs and static IPs for
+this broker. The template and reserved slots must use storage that supports
+linked clones. Set network controls so the registry worker can reach guest
+SSH and guests cannot reach the management network or other projects.
+
+Use a privilege-separated Proxmox token. Grant clone and audit permissions
+on the template. On a dedicated resource pool, grant VM allocation, audit,
+configuration, power and Guest Agent access. Set `pool` so clones join
+that pool and inherit its permissions. The broker only allocates the
+configured VM IDs. Proxmox removes a guest's per-VM permissions on
+deletion, so the broker checks whether the cluster has released its ID.
+Grant storage allocation and bridge access on the designated storage and
+bridge. The broker reads the full
+`PVEAPIToken=USER@REALM!TOKENID=SECRET` header value from a private file.
+It verifies the API certificate against the configured CA and name. Keep the
+token, state directory and optional forwarding socket accessible only to the
+trusted worker and administrators.
+
+Create `/etc/codex-manager/proxmox.json` using your site values. Use
+`unix_socket` for a private Unix socket or set `api_host` for a direct
+HTTPS connection. The default API port is 8006.
+
+```json
+{
+  "state_dir": "/var/lib/codex-manager-proxmox",
+  "node": "pve-test",
+  "template_vmid": 9000,
+  "pool": "codex-manager-test",
+  "bridge": "vmbr900",
+  "slots": [{"vmid": 9001, "ip": "192.0.2.2", "cidr": 30}],
+  "username": "tester",
+  "tls_server_name": "pve.example.test",
+  "ca_file": "/etc/codex-manager/pve-ca.pem",
+  "api_token_file": "/etc/codex-manager/proxmox-token",
+  "unix_socket": "/run/private-proxmox/api.sock"
+}
+```
+
+The broker enables the Proxmox firewall on the guest NIC by default. Set
+`"pve_firewall": false` only if the test bridge has its own network controls.
+
+Run these commands from the source checkout after installing the registry.
+Use the same state directory in the broker configuration and agent service.
+
+```sh
+sudo install -d -m 0700 -o codex-manager-worker /var/lib/codex-manager-proxmox
+sudo install -d /usr/local/libexec
+sudo install -m 0755 codex_manager/registry/proxmox_broker.py /usr/local/libexec/codex-manager-labctl
+sudo install -m 0755 codex_manager/registry/environment_cli.py /usr/local/bin/codex-manager-env
+sudo install -m 0644 deploy/registry/codex-manager-environments.socket \
+    deploy/registry/codex-manager-environments@.service \
+    deploy/registry/codex-manager-proxmox-expiry.service \
+    deploy/registry/codex-manager-proxmox-expiry.timer /etc/systemd/system/
+printf '%s\n' 'CODEX_MANAGER_PROXMOX_STATE_DIR=/var/lib/codex-manager-proxmox' \
+    | sudo tee /etc/codex-manager/environment-agent.env >/dev/null
+sudo systemctl daemon-reload
+sudo systemctl enable --now codex-manager-environments.socket codex-manager-proxmox-expiry.timer
+```
+
+In **Environments**, turn on **Allow the agent to create test VMs** for a
+ready project. From its Linux project account, run
+`codex-manager-env create`, then `codex-manager-env status`. After SSH is
+verified, run `codex-manager-env ssh -- hostname`. Use
+`codex-manager-env delete` to delete the VM. SSH accepts a noninteractive
+command and returns its exit status. The SSH private key stays with the
+worker. Keep API transport available until all VMs have been deleted. The
+expiry timer retries cleanup when it can reach Proxmox again.
+If a clone response is lost and the guest never appears, the broker keeps
+the slot reserved. Check the Proxmox task history for the token and confirm
+the guest and its volumes are absent before restoring the slot.
+
 ## Connect an Obsidian test vault
 
 Use an empty, separate vault with synthetic notes. Create its remote vault

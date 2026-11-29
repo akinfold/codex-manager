@@ -349,6 +349,19 @@ def environments(request, slug):
 
 @project_access
 @require_POST
+def environment_agent_policy(request, slug):
+    project = _project(request.user, slug)
+    if project.state != Project.State.READY:
+        messages.error(request, "Wait until the project is ready.")
+    else:
+        project.agent_vm_creation = request.POST.get("allow") == "yes"
+        project.save(update_fields=["agent_vm_creation"])
+        messages.success(request, "Agent VM creation preference saved.")
+    return redirect("project-environments", slug)
+
+
+@project_access
+@require_POST
 def environment_create(request, slug):
     project = _project(request.user, slug)
     try:

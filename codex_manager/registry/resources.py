@@ -88,10 +88,12 @@ def lab_installed():
 
 
 @transaction.atomic
-def queue_environment(project):
+def queue_environment(project, *, agent=False):
     project = Project.objects.get(pk=project.pk)
     if project.state != Project.State.READY:
         raise OperationConflict("Wait until the project is ready.")
+    if agent and not project.agent_vm_creation:
+        raise OperationConflict("The project owner has disabled agent VM creation.")
     if not lab_installed():
         raise OperationConflict("The test VM broker is unavailable on this host.")
     active = project.environments.exclude(state=TestEnvironment.State.DELETED).first()

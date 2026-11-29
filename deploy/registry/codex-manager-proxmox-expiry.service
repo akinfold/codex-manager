@@ -1,0 +1,13 @@
+[Unit]
+Description=Expire Codex Manager Proxmox test VMs
+
+[Service]
+Type=oneshot
+User=codex-manager-worker
+Group=codex-manager-registry
+ExecStart=/usr/local/libexec/codex-manager-labctl --expire
+TimeoutStartSec=70
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes

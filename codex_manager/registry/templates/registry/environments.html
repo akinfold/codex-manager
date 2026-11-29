@@ -14,6 +14,7 @@
         <div><dt>Expires</dt><dd>{{ environment.expires_at }}</dd></div>
         {% if environment.ssh %}<div><dt>Verified SSH endpoint</dt><dd><code>{{ environment.ssh.username }}@{{ environment.ssh.host }}:{{ environment.ssh.port }}</code></dd></div>{% endif %}
       </dl>
+      {% if environment.ssh %}<p class="sub">From the project agent, run <code>codex-manager-env ssh -- hostname</code>.</p>{% endif %}
       {% if environment.error %}<p class="notice danger">{{ environment.error }}</p>{% endif %}
       {% if environment.state != 'deleting' %}
       <form method="post" action="{% url 'environment-delete' project.slug environment.id %}" class="stack">
@@ -29,6 +30,17 @@
       </form>
       {% endif %}
     </section>
+    {% if project.state == 'ready' %}
+    <section class="section">
+      <h2>Agent access</h2>
+      <form method="post" action="{% url 'environment-agent-policy' project.slug %}" class="stack">
+        {% csrf_token %}
+        <label><input type="checkbox" name="allow" value="yes"{% if project.agent_vm_creation %} checked{% endif %}> Allow the agent to create test VMs</label>
+        <p class="sub">Turning this off only blocks new requests. The agent can still connect to and delete its project's VM until it expires.</p>
+        <div><button type="submit" class="control">Save preference</button></div>
+      </form>
+    </section>
+    {% endif %}
     {% if deleted %}
     <section class="section"><h2>Recently deleted</h2>
       <ul class="items">{% for vm in deleted %}<li>Temporary Linux VM · requested {{ vm.created_at }}</li>{% endfor %}</ul>

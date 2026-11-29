@@ -30,6 +30,7 @@ class Project(models.Model):
     slug = models.SlugField(max_length=48, unique=True)
     state = models.CharField(max_length=12, choices=State, default=State.PREPARING)
     github_repositories = models.JSONField(default=list)
+    agent_vm_creation = models.BooleanField(default=False)
     notes_folder = models.CharField(max_length=240, blank=True)
     notes_access = models.CharField(max_length=5, choices=NotesAccess, default=NotesAccess.NONE)
     notes_references = models.JSONField(default=list, blank=True)

@@ -16,6 +16,7 @@ urlpatterns = [
     path("projects/<slug:slug>/restore/", views.restore_project, name="project-restore"),
     path("projects/<slug:slug>/assets/", views.assets, name="project-assets"),
     path("projects/<slug:slug>/environments/", views.environments, name="project-environments"),
+    path("projects/<slug:slug>/environments/agent-policy/", views.environment_agent_policy, name="environment-agent-policy"),
     path("projects/<slug:slug>/environments/create/", views.environment_create, name="environment-create"),
     path("projects/<slug:slug>/environments/<uuid:environment_id>/delete/", views.environment_delete, name="environment-delete"),
     path("projects/<slug:slug>/secrets/", views.project_secrets, name="project-secrets"),

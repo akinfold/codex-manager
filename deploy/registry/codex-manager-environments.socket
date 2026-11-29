@@ -1,0 +1,12 @@
+[Unit]
+Description=Codex Manager project VM socket
+
+[Socket]
+ListenStream=/run/codex-manager-environments.sock
+SocketMode=0666
+Accept=yes
+MaxConnections=8
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

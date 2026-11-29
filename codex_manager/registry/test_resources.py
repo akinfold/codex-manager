@@ -4,17 +4,19 @@ import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
 from cryptography.fernet import Fernet
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from . import lab_provider, operations, resources
+from . import environment_agent, lab_provider, operations, resources
 from .github_app import GithubApp, GithubPermissionError
 from .models import Job, Project, SecretGrant, TestEnvironment
 
@@ -49,6 +51,43 @@ class ResourceTests(TestCase):
         return Project.objects.create(
             owner=owner, slug=slug, name=slug, request_key=uuid4(), state=Project.State.READY,
         )
+
+    def test_agent_can_only_use_its_own_vm_and_needs_creation_permission(self):
+        first = self.project(self.owner, "first")
+        second = self.project(self.other, "second")
+
+        def project_account(uid):
+            project = {1001: first, 1002: second}[uid]
+            return SimpleNamespace(
+                pw_name="cm-" + project.pk.hex[:24],
+                pw_gecos=f"Codex Manager project {project.pk}",
+                pw_dir=str(settings.PROJECTS_DIR / project.slug),
+            )
+
+        def invoke(uid, action):
+            return environment_agent.dispatch(uid, {"action": action, "command": []})
+
+        policy = reverse("environment-agent-policy", args=[first.slug])
+        with patch.object(resources, "lab_installed", return_value=True), patch.object(
+            environment_agent.pwd, "getpwuid", side_effect=project_account,
+        ):
+            with self.assertRaisesMessage(operations.OperationConflict, "disabled agent VM creation"):
+                invoke(1001, "create")
+            self.client.force_login(self.other)
+            self.assertEqual(self.client.post(policy, {"allow": "yes"}).status_code, 404)
+            self.client.force_login(self.owner)
+            self.assertRedirects(self.client.post(policy, {"allow": "yes"}),
+                                 reverse("project-environments", args=[first.slug]))
+            original = invoke(1001, "create")
+            self.assertEqual(invoke(1001, "create"), original)
+            self.assertEqual(invoke(1002, "status"), {"state": "absent"})
+            self.client.post(policy)
+            self.assertEqual(invoke(1001, "status"), original)
+            self.assertEqual(invoke(1002, "delete"), {"state": "absent"})
+            self.assertEqual(invoke(1001, "delete")["state"], "deleting")
+            self.assertEqual(first.environments.count(), 1)
+            with self.assertRaisesMessage(operations.OperationConflict, "active project account"):
+                invoke(1003, "status")
 
     def test_github_clone_jobs_use_installation_scope_and_retry_independently(self):
         app = GithubApp(10, 20, self.directory / "pem", self.directory)
