@@ -91,7 +91,7 @@ def _queue_notes(project, actor):
     job = Job.objects.create(
         project=project, requested_by=actor, kind=Job.Kind.NOTES, fingerprint=project.notes_revision,
     )
-    _event(project, "Notes access update queued", actor=actor, job=job)
+    _event(project, "Knowledge access update queued", actor=actor, job=job)
     return job
 
 
@@ -99,11 +99,11 @@ def _queue_notes(project, actor):
 def queue_notes(user, project_id, policy, *, revision, sharing):
     project = _project_for(user, project_id)
     if not notes_policy.valid_policy(policy):
-        raise OperationConflict("Review the notes folders and access levels.")
+        raise OperationConflict("Review the vault folder paths and access levels.")
     if project.state != Project.State.READY or has_pending_jobs(project):
         raise OperationConflict("Wait until the project is ready and its current tasks are complete.")
     if revision != project.notes_revision or sharing != notes_sharing(project, policy):
-        raise OperationConflict("Notes access changed. Review your choices again.")
+        raise OperationConflict("Knowledge access changed. Review your choices again.")
     if (
         project.notes_revision and policy == notes_policy.requested_access(project)
         and project.notes_status != Project.NotesStatus.FAILED

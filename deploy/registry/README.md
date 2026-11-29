@@ -131,12 +131,12 @@ five minutes shows **Verification required**. Stopping the service shows
 The vault and the account's local state stay under
 `/var/lib/codex-manager-sync`.
 
-Open a ready project and select **Review notes access**. Choose a
-vault-relative project folder and its access level, add read-only
-references, or allow read-only access to the full vault. **Review
+In the **Knowledge** section of a ready project, select **Review knowledge
+access**. Choose a vault-relative project folder and its access level, add
+read-only references, or allow read-only access to the full vault. **Review
 changes** shows the requested access and any overlapping write grants.
-**Confirm and apply** queues the change. Check the task and the project's
-notes status for the result.
+**Confirm and apply** queues the change. Check the task and the status
+in **Knowledge** for the result.
 
 A confirmed project can open its folder at `notes/`, references at
 `references/<folder>/`, and the full vault at `vault/` in its workspace.
@@ -149,7 +149,7 @@ reapplies its saved grants.
 
 The host needs Linux 6.8 or later, a filesystem that supports ID-mapped
 mounts, util-linux with `X-mount.idmap` support, and `setfacl`. Before rolling back to a
-version without notes access, clear the grants and confirm the removal
+version without knowledge access, clear the grants and confirm the removal
 tasks completed.
 
 Verify isolation with a prepared project account and the test vault.

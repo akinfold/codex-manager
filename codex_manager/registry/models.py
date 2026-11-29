@@ -59,7 +59,7 @@ class Job(models.Model):
     class Kind(models.TextChoices):
         PREPARE = "prepare", "Prepare project"
         CLEAN_ASSETS = "clean_assets", "Clean assets"
-        NOTES = "notes", "Update notes access"
+        NOTES = "notes", "Update knowledge access"
 
     class State(models.TextChoices):
         QUEUED = "queued", "Queued"

@@ -25,11 +25,11 @@ def apply_notes(project):
     status = Project.NotesStatus
     desired = notes_policy.requested_access(project)
     if not notes_policy.valid_policy(desired):
-        return NotesResult(status.FAILED, None, "Review the notes folders and access levels.")
+        return NotesResult(status.FAILED, None, "Review the vault folder paths and access levels.")
     archived = project.state == Project.State.ARCHIVED
     policy = notes_policy.no_access() if archived else desired
     command = ["/usr/bin/sudo", "-n", "--", settings.PROJECT_HELPER, "notes", project.slug, str(project.id)]
-    failure = NotesResult(status.FAILED, None, "Could not confirm notes access. Check the host and retry this task.")
+    failure = NotesResult(status.FAILED, None, "Could not confirm knowledge access. Check the host and retry this task.")
     try:
         result = subprocess.run(
             command, input=json.dumps(policy).encode("utf-8"), stdout=subprocess.DEVNULL,
@@ -45,7 +45,7 @@ def apply_notes(project):
         return NotesResult(status.INACTIVE, {})
     if result.returncode == 5:
         return NotesResult(
-            status.FAILED, {}, "A selected notes folder is unavailable or unsafe. Review the folder paths.",
+            status.FAILED, {}, "A selected vault folder is unavailable or unsafe. Review the folder paths.",
         )
     if result.returncode == 6:
         return NotesResult(status.SUSPENDED, {})

@@ -21,7 +21,7 @@
       </form>
       {% endif %}
     </div>
-    {% if job.kind == 'notes' %}<p class="sub">Current notes access · {{ job.project.get_notes_status_display }}</p>{% endif %}
+    {% if job.kind == 'notes' %}<p class="sub">Current knowledge access · {{ job.project.get_notes_status_display }}</p>{% endif %}
     {% if job.is_pending %}<p class="sub">Refresh to check the latest status.</p>{% endif %}{% if job.error %}
     <div class="notice danger">
       <strong>Task error</strong><p>{{ job.error }}</p>

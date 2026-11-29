@@ -60,9 +60,14 @@ class RegistryTests(TestCase):
         return self.client.post(reverse("project-notes", args=[project.slug]), {"action": "save", "review": review})
 
     def test_notes_changes_require_owner_review_and_a_confirmed_task(self):
+        self.assertContains(self.client.get(reverse("project-new")), "Knowledge access")
         project = self.mark_ready()
         url = reverse("project-notes", args=[project.slug])
-        self.assertContains(self.client.get(url), "No access")
+        overview = self.client.get(reverse("project", args=[project.slug]))
+        self.assertContains(overview, "Review knowledge access")
+        editor = self.client.get(url)
+        self.assertContains(editor, "<h1>Knowledge access</h1>")
+        self.assertContains(editor, "No access")
         self.assertEqual(self.save_notes(project, "invalid").status_code, 409)
         invalid = self.review_notes(project, folder="../outside", access="write")
         self.assertContains(invalid, "Enter a valid folder path relative to the vault")
@@ -70,11 +75,16 @@ class RegistryTests(TestCase):
             project, folder="Projects/Example", access="write", references="Handbook", full_vault="on",
         )
         grant = reviewed.context["review"]
+        self.assertContains(reviewed, "<h1>Review knowledge access</h1>")
         self.assertContains(reviewed, "references/Handbook/")
         self.client.force_login(self.other)
         self.assertEqual(self.save_notes(project, grant).status_code, 404)
         self.client.force_login(self.owner)
-        self.assertEqual(self.save_notes(project, grant).status_code, 302)
+        submitted = self.save_notes(project, grant)
+        self.assertEqual(submitted.status_code, 302)
+        task = self.client.get(submitted.url)
+        self.assertContains(task, "Update knowledge access")
+        self.assertContains(task, "Knowledge access update queued")
         project.refresh_from_db()
         self.assertEqual(project.notes_status, Project.NotesStatus.PENDING)
         self.assertEqual(project.notes_effective, {})

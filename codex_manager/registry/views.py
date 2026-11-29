@@ -101,7 +101,7 @@ def project_notes(request, slug):
     if request.method not in {"GET", "HEAD", "POST"}:
         return HttpResponseNotAllowed(["GET", "HEAD", "POST"])
     if project.state != Project.State.READY or operations.has_pending_jobs(project):
-        return _error(request, 409, "Notes unavailable", "The project must be ready with no task in progress.")
+        return _error(request, 409, "Knowledge access unavailable", "The project must be ready with no task in progress.")
 
     requested = notes_policy.requested_access(project)
     initial = {
@@ -123,13 +123,13 @@ def project_notes(request, slug):
                 raise signing.BadSignature
             policy, revision, sharing = review["policy"], review["revision"], review["sharing"]
         except (signing.BadSignature, KeyError, TypeError):
-            return _error(request, 409, "Review expired", "Review the notes access again before saving.")
+            return _error(request, 409, "Review expired", "Review knowledge access again before saving.")
         try:
             job = operations.queue_notes(request.user, project.id, policy, revision=revision, sharing=sharing)
         except operations.OperationConflict as error:
-            return _error(request, 409, "Notes access changed", str(error))
+            return _error(request, 409, "Knowledge access changed", str(error))
         if job is None:
-            messages.info(request, "Notes access is already up to date.")
+            messages.info(request, "Knowledge access is already up to date.")
             return redirect("project-notes", project.slug)
         return redirect("task", job.id)
 

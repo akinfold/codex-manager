@@ -23,10 +23,12 @@ class NewProjectForm(forms.Form):
         widget=forms.Textarea(attrs={"rows": 3, "placeholder": "example-org/example-repo"}),
     )
     notes_folder = forms.CharField(
-        required=False, max_length=240, label="Obsidian folder",
+        required=False, max_length=240, label="Obsidian project folder",
         help_text="Enter a path relative to the vault, such as Projects/Example.",
     )
-    notes_access = forms.ChoiceField(choices=Project.NotesAccess, initial=Project.NotesAccess.NONE)
+    notes_access = forms.ChoiceField(
+        choices=Project.NotesAccess, initial=Project.NotesAccess.NONE, label="Knowledge access",
+    )
     idempotency_key = forms.UUIDField(widget=forms.HiddenInput)
 
     def clean_github_repositories(self):

@@ -1,10 +1,10 @@
 {% extends 'registry/base.html' %}
-{% block title %}Review notes access · {{ project.name }}{% endblock %}
+{% block title %}Review knowledge access · {{ project.name }}{% endblock %}
 {% block nav_projects %}aria-current="page"{% endblock %}
 {% block content %}
-<a class="back" href="{% url 'project-notes' project.slug %}">← Edit notes access</a>
+<a class="back" href="{% url 'project-notes' project.slug %}">← Edit knowledge access</a>
 <div class="page-header">
-  <h1>Review notes access</h1>
+  <h1>Review knowledge access</h1>
   <p class="sub">Confirm the access to apply to {{ project.name }}.</p>
 </div>
 <div class="project-panel stack">

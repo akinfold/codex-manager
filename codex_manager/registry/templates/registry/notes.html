@@ -1,9 +1,9 @@
 {% extends 'registry/base.html' %}
-{% block title %}Notes · {{ project.name }}{% endblock %}
+{% block title %}Knowledge access · {{ project.name }}{% endblock %}
 {% block nav_projects %}aria-current="page"{% endblock %}
 {% block content %}
 <a class="back" href="{% url 'project' project.slug %}">← {{ project.name }}</a>
-<div class="page-header"><h1>Notes access</h1><p class="sub">Review the access this project can receive.</p></div>
+<div class="page-header"><h1>Knowledge access</h1><p class="sub">Choose which Obsidian folders this project can use.</p></div>
 <div class="form-panel stack">
   <section class="section"><h2>Last confirmed access</h2><p class="sub">{{ project.get_notes_status_display }}. {% if project.notes_status == "failed" %}Actual access may differ from these values.{% endif %}</p>
     <dl class="details"><div><dt>Project folder</dt><dd>{{ current.folder|default:'None' }}</dd></div><div><dt>Folder access</dt><dd>{{ current_access }}</dd></div><div><dt>Read-only references</dt><dd>{% for path in current.references %}<div>{{ path }}</div>{% empty %}None{% endfor %}</dd></div><div><dt>Full vault read-only</dt><dd>{{ current.full_vault|yesno:'Allowed,Not allowed' }}</dd></div></dl>
