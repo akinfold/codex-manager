@@ -20,6 +20,7 @@ VM_LIFETIME = timedelta(hours=1)
 RECHECK = timedelta(seconds=10)
 HOST_TARGET = "test-host"
 DIAGNOSTIC_DURATION = 20
+DIAGNOSTIC_USER = "codex-manager-diagnostic"
 
 
 def github_for(user_id):
@@ -280,15 +281,17 @@ def _endpoint(grant, directory):
     key = str(credentials / "diagnostic-ssh-key")
     if grant.environment_id:
         ssh = grant.environment.ssh
+        if ssh["username"] == DIAGNOSTIC_USER:
+            raise SecretRuntimeError("The diagnostic target requires a separate SSH account.")
         host = ssh["host"]
         port = ssh["port"]
         known_hosts = Path(directory) / "known_hosts"
         address = f"[{host}]:{port}" if port != 22 else host
         known_hosts.write_text(f"{address} {ssh['host_key']}\n", encoding="ascii")
-        return SSHEndpoint(host, ssh["username"], key, str(known_hosts), port)
+        return SSHEndpoint(host, DIAGNOSTIC_USER, key, str(known_hosts), port)
     if host_configured(grant.job.project_id):
         return SSHEndpoint(
-            "127.0.0.1", "codex-manager-diagnostic", key, str(credentials / "diagnostic-known-hosts"),
+            "127.0.0.1", DIAGNOSTIC_USER, key, str(credentials / "diagnostic-known-hosts"),
         )
     raise SecretRuntimeError("Diagnostic target is unavailable.")
 

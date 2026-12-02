@@ -117,12 +117,22 @@ loopback HTTP listener does not accept secret values. Create
 in both services. Keep its backup separate from the registry state. Load
 `diagnostic-ssh-key` in the worker only.
 
-Enroll the matching public key on the diagnostic target under a dedicated
-unprivileged account. Install `codex_manager/registry/secret_runtime.py` as
+Create the unprivileged `codex-manager-diagnostic` account on the target.
+Install `codex_manager/registry/secret_runtime.py` as
 `/usr/local/libexec/codex-manager-secret-runner`, owned by root with mode
-`0755`. The target needs Python and `python3-cryptography`. Restrict this
-public key to the runner command `--remote-runner` and disable forwarding
-and PTY allocation.
+`0755`. The target needs Python 3 and `python3-cryptography`. Add the
+worker's public key to the diagnostic account's `authorized_keys` with
+the following options, followed by the public key.
+
+```text
+restrict,command="/usr/local/libexec/codex-manager-secret-runner --remote-runner"
+```
+
+For temporary VMs, enroll the diagnostic account in a trusted template or
+on the guest through a trusted administrator. Before granting a secret,
+verify that the agent's SSH account lacks root access, sudo privileges,
+and write access to the runner and diagnostic account. Guest administrators
+can access secrets delivered to the guest.
 
 In a ready project, open **Secrets**, create a diagnostic task, and select the
 task, verified target, and expiry. The fixed diagnostic receives the secret

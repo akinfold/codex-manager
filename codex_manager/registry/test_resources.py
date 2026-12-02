@@ -220,6 +220,26 @@ class ResourceTests(TestCase):
             expired.refresh_from_db()
             self.assertEqual(expired.state, TestEnvironment.State.DELETED)
 
+    def test_vm_diagnostic_uses_a_separate_account_and_pins_the_broker_host_key(self):
+        project = self.project(self.owner, "alpha")
+        environment = project.environments.create(
+            state=TestEnvironment.State.READY,
+            expires_at=timezone.now() + timedelta(minutes=5),
+            next_check_at=timezone.now(),
+            ssh={"host": "192.0.2.2", "port": 2222, "username": "tester", "host_key": "ssh-ed25519 fixture"},
+        )
+        job = resources.create_diagnostic(project, self.owner)
+        grant = SecretGrant(job=job, environment=environment, name="TEST_API_TOKEN", expires_at=environment.expires_at)
+
+        endpoint = resources._endpoint(grant, self.directory)
+        self.assertEqual(endpoint.user, "codex-manager-diagnostic")
+        self.assertEqual(endpoint.identity_file, str(self.directory / "diagnostic-ssh-key"))
+        self.assertEqual(Path(endpoint.known_hosts_file).read_text(), "[192.0.2.2]:2222 ssh-ed25519 fixture\n")
+
+        environment.ssh["username"] = endpoint.user
+        with self.assertRaisesMessage(resources.SecretRuntimeError, "separate SSH account"):
+            resources._endpoint(grant, self.directory)
+
     def test_secrets_require_https_and_explicit_project_task_and_target(self):
         project = self.project(self.owner, "alpha")
         other = self.project(self.other, "beta")
