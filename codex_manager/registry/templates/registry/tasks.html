@@ -9,7 +9,17 @@
   <div class="page-header">
     <h1>Tasks</h1><p class="sub">Track project operations and their results.</p>
   </div>
+  {% if browser_pending %}
+    <section class="section">
+      <h2>Your input is needed</h2>
+      <p>{{ browser_project.name }} · Browser sign-in</p>
+      <a class="control primary" href="{% url 'project-browser' browser_project.slug %}">Open browser to sign in</a>
+    </section>
+  {% endif %}
   <ul class="items task-list">
+    {% for item in browser_tasks %}
+      <li class="row spread"><a href="{% url 'browser-task' item.project.slug item.pk %}">Browser sign-in · {{ item.project.name }}</a><span class="status">{{ item.get_state_display }}</span></li>
+    {% endfor %}
     {% for job in jobs %}
     <li>
       <div class="row spread">

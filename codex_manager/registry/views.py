@@ -94,7 +94,10 @@ def new_project(request):
 @project_access
 @require_safe
 def project_detail(request, slug):
+    from .browser_views import project_status
+
     project = _project(request.user, slug)
+    managed_browser = project_status(project)
     active_environment = project.environments.exclude(state=TestEnvironment.State.DELETED).exists()
     return render(request, "registry/project.html", {
         "project": project,
@@ -104,8 +107,10 @@ def project_detail(request, slug):
         "allow_archive": (
             project.state == Project.State.READY and not operations.has_pending_jobs(project)
             and not active_environment
+            and managed_browser.get("state", "") in {"", "locked", "revoked"}
         ),
         "active_environment": active_environment,
+        "managed_browser": managed_browser,
         "allow_restore": project.state == Project.State.ARCHIVED,
     })
 
@@ -176,7 +181,11 @@ def project_notes(request, slug):
 
 
 def _set_archived(request, slug, archived):
+    from .browser_views import project_status
+
     project = _project(request.user, slug)
+    if archived and project_status(project).get("state", "") not in {"", "locked", "revoked"}:
+        return _error(request, 409, "Browser in use", "Pause browser access before archiving this project.")
     try:
         operations.set_archived(request.user, project.id, archived)
     except operations.OperationConflict as error:
@@ -265,8 +274,10 @@ def assets(request, slug):
 @project_access
 @require_safe
 def tasks(request):
+    from .browser_views import activity
+
     jobs = Job.objects.filter(project__owner=request.user).select_related("project")
-    return render(request, "registry/tasks.html", {"jobs": jobs})
+    return render(request, "registry/tasks.html", {"jobs": jobs, **activity(request.user)})
 
 
 @project_access

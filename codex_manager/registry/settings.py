@@ -61,6 +61,11 @@ USE_TZ = True
 TIME_ZONE = "UTC"
 STATIC_URL = "/static/"
 STATIC_ROOT = STATE_DIR / "static"
+if os.environ.get("CODEX_MANAGER_BROWSER") == "1":
+    STATICFILES_DIRS = [
+        ("novnc/core", "/usr/share/novnc/core"),
+        ("novnc/vendor", "/usr/share/novnc/vendor"),
+    ]
 LOGIN_URL = "login"
 LOGIN_REDIRECT_URL = "projects"
 LOGOUT_REDIRECT_URL = "login"

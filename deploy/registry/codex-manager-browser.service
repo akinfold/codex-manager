@@ -1,0 +1,30 @@
+[Unit]
+Description=Codex Manager managed browser
+After=network.target codex-manager-browser-egress.service
+
+[Service]
+User=codex-manager-browser
+Group=codex-manager-browser-clients
+SupplementaryGroups=codex-manager-browser-egress
+WorkingDirectory=/opt/codex-manager-registry
+Environment=HOME=/var/lib/codex-manager-browser
+Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/codex-manager-chromium
+Environment=PYTHONDONTWRITEBYTECODE=1
+LoadCredential=browser.json:/etc/codex-manager/browser.json
+ExecStart=/opt/codex-manager-browser-python/bin/python -B -m codex_manager.browser %d/browser.json
+RuntimeDirectory=codex-manager-browser
+RuntimeDirectoryMode=0750
+StateDirectory=codex-manager-browser
+StateDirectoryMode=0700
+UMask=0077
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+InaccessiblePaths=-/etc/codex-manager -/srv -/var/lib/codex-manager-registry -/var/lib/codex-manager-project-agent
+NoNewPrivileges=yes
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

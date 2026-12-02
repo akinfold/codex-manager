@@ -163,3 +163,27 @@ class SecretGrant(models.Model):
     state = models.CharField(max_length=8, choices=State, default=State.ACTIVE)
     expires_at = models.DateTimeField()
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+class BrowserSignIn(models.Model):
+    class State(models.TextChoices):
+        REQUESTED = "requested", "Your input is needed"
+        VERIFIED = "verified", "Signed in · Ready to continue"
+        SENDING = "sending", "Checking delivery"
+        ACCEPTED = "accepted", "Continuation delivered"
+        UNKNOWN = "unknown", "Delivery could not be confirmed"
+        CANCELED = "canceled", "Canceled"
+
+    id = models.UUIDField(primary_key=True, editable=False)
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="browser_sign_ins")
+    generation = models.UUIDField(editable=False)
+    thread_id = models.CharField(max_length=100)
+    cwd = models.CharField(max_length=1024)
+    checkpoint = models.CharField(max_length=100)
+    state = models.CharField(max_length=12, choices=State, default=State.REQUESTED)
+    turn_id = models.CharField(max_length=100, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]

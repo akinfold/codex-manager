@@ -1,0 +1,22 @@
+[Unit]
+Description=Codex Manager browser HTTPS egress
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=codex-manager-browser-egress
+Group=codex-manager-browser-egress
+WorkingDirectory=/opt/codex-manager-registry
+ExecStart=/usr/bin/python3 -B -m codex_manager.browser_egress proxy --socket /run/codex-manager-browser-egress/https.sock
+RuntimeDirectory=codex-manager-browser-egress
+RuntimeDirectoryMode=0750
+UMask=0027
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+NoNewPrivileges=yes
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

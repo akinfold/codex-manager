@@ -1,0 +1,50 @@
+#!/opt/codex-manager-environments-mcp/bin/python -I
+import sys
+
+from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
+
+sys.path.insert(0, "/opt/codex-manager-registry")
+from codex_manager.browser import BrowserError, request
+
+
+server = FastMCP("Codex Manager Browser")
+SOCKET = "/run/codex-manager-browser/agent.sock"
+
+
+def run(action, **params):
+    try:
+        result = request(SOCKET, action, **params)
+    except BrowserError as error:
+        raise ToolError(str(error)) from None
+    if "error" in result:
+        raise ToolError(result["error"])
+    return result["text"]
+
+
+@server.tool(structured_output=False)
+def open_page(url: str) -> str:
+    """Open an HTTPS page on this task's configured site and read its accessibility tree."""
+    return run("open_page", url=url)
+
+
+@server.tool(structured_output=False)
+def snapshot() -> str:
+    """Read the accessibility tree of the current page on the configured site."""
+    return run("snapshot")
+
+
+@server.tool(structured_output=False)
+def click_button(name: str) -> str:
+    """Click a button by its exact accessible name on the configured site."""
+    return run("click_button", name=name)
+
+
+@server.tool(structured_output=False)
+def request_sign_in() -> str:
+    """Ask the owner to sign in, then finish the turn so they can return control."""
+    return run("request_sign_in")
+
+
+if __name__ == "__main__":
+    server.run()

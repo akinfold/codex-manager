@@ -1,0 +1,20 @@
+[Unit]
+Description=Codex Manager browser continuation bridge
+
+[Service]
+# Use the account that owns the existing Codex daemon.
+User=codex-project
+SupplementaryGroups=codex-manager-browser-clients
+WorkingDirectory=/opt/codex-manager-registry
+# Replace the socket path and numeric IDs with those for this deployment.
+ExecStart=/usr/bin/python3 -B -m codex_manager.browser_resume --listen /run/codex-manager-browser-resume/resume.sock --daemon /home/codex-project/.codex/app-server-control/app-server-control.sock --bindings /etc/codex-manager/browser-binding.json --registry-uid 1001 --socket-gid 1002
+RuntimeDirectory=codex-manager-browser-resume
+RuntimeDirectoryMode=0755
+UMask=0077
+PrivateDevices=yes
+ProtectSystem=strict
+NoNewPrivileges=yes
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

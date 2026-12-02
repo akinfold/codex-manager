@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import browser_views, views
 from .admin import site
 
 urlpatterns = [
@@ -22,6 +22,14 @@ urlpatterns = [
     path("projects/<slug:slug>/secrets/", views.project_secrets, name="project-secrets"),
     path("projects/<slug:slug>/secrets/diagnostics/create/", views.diagnostic_create, name="diagnostic-create"),
     path("projects/<slug:slug>/secrets/<uuid:grant_id>/revoke/", views.secret_revoke, name="secret-revoke"),
+    path("projects/<slug:slug>/browser/", browser_views.overview, name="project-browser"),
+    path("projects/<slug:slug>/browser/enable/", browser_views.enable, name="browser-enable"),
+    path("projects/<slug:slug>/browser/pause/", browser_views.pause, name="browser-pause"),
+    path("projects/<slug:slug>/browser/<uuid:request_id>/", browser_views.task, name="browser-task"),
+    path("projects/<slug:slug>/browser/<uuid:request_id>/claim/", browser_views.claim, name="browser-claim"),
+    path("projects/<slug:slug>/browser/<uuid:request_id>/return/", browser_views.return_control, name="browser-return"),
+    path("projects/<slug:slug>/browser/<uuid:request_id>/cancel/", browser_views.cancel, name="browser-cancel"),
+    path("projects/<slug:slug>/browser/<uuid:request_id>/reconcile/", browser_views.reconcile, name="browser-reconcile"),
     path("tasks/", views.tasks, name="tasks"),
     path("tasks/<uuid:job_id>/", views.task, name="task"),
     path("tasks/<uuid:job_id>/retry/", views.retry_task, name="task-retry"),

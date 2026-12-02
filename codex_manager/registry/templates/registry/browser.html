@@ -1,0 +1,45 @@
+{% extends 'registry/base.html' %}
+{% block title %}Browser{% endblock %}
+{% block content %}
+  <a class="back" href="{% url 'project' project.slug %}">← {{ project.name }}</a>
+  <div class="page-header"><h1>Browser</h1></div>
+  <div class="project-panel stack">
+    <section class="section">
+      {% if browser.state == "requested" or browser.state == "action" or browser.state == "owner" %}
+        <h2>Your input is needed</h2>
+        <p>Codex paused this task for sign-in. Take control of its browser to finish signing in.</p>
+        <form method="post" action="{% url 'browser-claim' project.slug browser.request_id %}">
+          {% csrf_token %}<button class="control primary" type="submit">{% if browser.state == "owner" %}Open browser{% else %}Take control{% endif %}</button>
+        </form>
+      {% elif browser.state == "locked" or browser.state == "revoked" %}
+        <h2>Browser access is paused</h2>
+        <p>Enable the managed browser when you are ready to start work in Codex.</p>
+        <form method="post" action="{% url 'browser-enable' project.slug %}">
+          {% csrf_token %}<button class="control" type="submit">Enable browser</button>
+        </form>
+      {% elif browser.state == "ready" %}
+        <h2>Browser enabled</h2>
+        <p>Sign-in requests from the configured Codex chat appear here.</p>
+        <form method="post" action="{% url 'browser-pause' project.slug %}">
+          {% csrf_token %}<button class="control" type="submit">Pause browser access</button>
+        </form>
+      {% elif browser.state %}
+        <h2>Browser in use</h2>
+        <p>Open the browser task to check its status.</p>
+      {% else %}
+        <h2>Browser unavailable</h2>
+        <p>No managed browser is available for this project.</p>
+      {% endif %}
+    </section>
+    {% if history %}
+      <section class="section">
+        <h2>Browser tasks</h2>
+        <ul class="items">
+          {% for task in history %}
+            <li class="row spread"><a href="{% url 'browser-task' project.slug task.pk %}">Browser sign-in</a><span class="status">{{ task.get_state_display }}</span></li>
+          {% endfor %}
+        </ul>
+      </section>
+    {% endif %}
+  </div>
+{% endblock %}

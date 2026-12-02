@@ -46,6 +46,17 @@
       <p class="sub">{{ project.get_notes_status_display }}. {% if not project.notes_revision %}Review and confirm access to share Obsidian folders with the project.{% endif %}</p>
       {% if can_edit_notes %}<p><a class="control" href="{% url 'project-notes' project.slug %}">Review knowledge access</a></p>{% else %}<p class="sub">You can change knowledge access when the project is ready and no task is in progress.</p>{% endif %}
     </section>
+    {% if managed_browser %}
+    <section class="section">
+      <h2>Browser</h2>
+      {% if managed_browser.state == "requested" or managed_browser.state == "owner" or managed_browser.state == "action" %}
+        <p>Your input is needed to continue the Codex task.</p>
+        <a class="control primary" href="{% url 'project-browser' project.slug %}">Open browser to sign in</a>
+      {% else %}
+        <a class="control" href="{% url 'project-browser' project.slug %}">Manage browser</a>
+      {% endif %}
+    </section>
+    {% endif %}
     <section class="section">
       <h2>Recent tasks</h2>
       <ul class="items task-list">

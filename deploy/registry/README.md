@@ -354,3 +354,95 @@ as the Sync account. To clear the account session, run `ob logout` as the same
 account.
 
 [headless]: https://obsidian.md/help/sync/headless
+
+## Pass the browser to the owner for sign-in
+
+The managed browser binds one registry project to one Codex daemon chat and
+one protected site. It runs Chromium with a persistent profile, a virtual
+display, and the Chromium sandbox. An owner sees the same browser in the
+registry and enters credentials directly on the site. Codex tools are paused
+while the owner has control. The profile belongs to the browser service
+account and is unavailable to both the registry and the project account.
+
+### Set up the browser
+
+1. Install Xvfb, xauth, x11vnc, noVNC, Uvicorn, and Playwright's Linux
+   Chromium dependencies. Install Playwright in a root-owned virtual
+   environment at `/opt/codex-manager-browser-python` and install its matching
+   Chromium in `/opt/codex-manager-chromium`. Use a version that your browser
+   environment supports. The `chromium.apparmor.example` profile shows the
+   path and permissions used by the Ubuntu pilot. Replace the Chromium
+   directory with the path for the installed build and load the profile in
+   enforce mode before enabling the browser. Keep Chromium sandboxing on.
+2. Create the system groups `codex-manager-browser-clients` and
+   `codex-manager-browser-egress`. Create non-login service accounts
+   `codex-manager-browser` with primary group `codex-manager-browser-clients`,
+   and `codex-manager-browser-egress` with primary group
+   `codex-manager-browser-egress`. Add only the bound project daemon account
+   to the clients group, then restart its daemon so it receives the new
+   group. The broker checks the caller's UID at each socket.
+3. Install `codex-manager-browser.service` and
+   `codex-manager-browser-egress.service`. The browser's private network
+   namespace can reach the outbound proxy only through its Unix socket. The
+   proxy accepts HTTPS tunnels to port 443 and rejects non-public addresses.
+   Add a `--deny-network CIDR` option for every management or other protected
+   subnet that uses publicly routed addresses.
+4. Save the browser binding as `/etc/codex-manager/browser.json` with owner
+   `root` and mode `0600`. Use the real project slug, daemon chat ID and
+   working directory, registry and daemon UIDs, and sites for login and
+   verification. Point `check_url` at a read-only HTTPS page. It must return
+   a selector that is specific to the signed-in state.
+
+   ```json
+   {
+     "project": "sample",
+     "thread_id": "replace-with-chat-id",
+     "cwd": "/srv/codex/projects/sample",
+     "registry_uid": 1001,
+     "agent_uid": 1002,
+     "login_url": "https://app.example.org/login",
+     "check_url": "https://app.example.org/account",
+     "check_selector": "#signed-in-account",
+     "egress_socket": "/run/codex-manager-browser-egress/https.sock"
+   }
+   ```
+
+5. Install `browser-resume.service.example` as a system service with the
+   bound daemon account, socket path, registry UID, and clients GID. Put the
+   same `thread_id` and `cwd` in the root-owned
+   `/etc/codex-manager/browser-binding.json`. Give the bridge read access to
+   the binding. The registry does not need access to the daemon socket.
+6. Install `codex-manager-browser-mcp` as a root-owned executable. Register
+   it in the trusted project Codex configuration with the Python
+   environment that contains the MCP SDK. Codex loads this configuration
+   when it opens the chat from disk. A temporary override supplied at
+   chat creation is lost when the chat unloads.
+
+   ```toml
+   [mcp_servers.browser]
+   command = "/opt/codex-manager-browser-mcp-python/bin/python"
+   args = ["-I", "/usr/local/libexec/codex-manager-browser-mcp"]
+   ```
+
+   Start the bridge, proxy and browser.
+7. Install `browser-asgi.conf` as a drop-in for the registry service. Set
+   `CODEX_MANAGER_BROWSER=1` when running Django migrations and collecting
+   static files. On Ubuntu, the drop-in expects noVNC's `core` and `vendor`
+   modules under `/usr/share/novnc`. Restart the registry. Use the existing
+   loopback SSH forward for a test install. A TLS reverse proxy for an
+   exposed registry must forward WebSocket upgrades and preserve the
+   registry host and origin.
+
+Open **Browser** from the project and select **Enable browser**. Ask Codex to
+open the site's protected page. If it needs sign-in, its browser tool records
+the request and Codex finishes the current turn. Select **Take control**,
+sign in, then select **Return control**. The registry checks a separate page
+in the same session and starts the continuation in the original chat if it
+is still idle at the recorded turn. Wait for the continuation before sending
+another message in that chat. Codex app-server 0.172.0 has no atomic
+idle-turn precondition for starting a turn.
+
+A failed verification keeps the task paused. If the task is busy, the owner
+can check the original chat and use **Resume task**. If the response from
+Codex is lost, **Check chat history** checks whether the continuation was
+accepted. Check the result on the site before repeating the original action.
