@@ -219,10 +219,10 @@ the guest and its volumes are absent before restoring the slot.
 
 Install Codex CLI 0.172.0 or a compatible release at `/usr/local/bin/codex`.
 Install the local Environments MCP server on the registry host. It calls the
-same project VM service as `codex-manager-env`. The service identifies the
-project from the caller's Linux UID and checks the owner's creation policy.
-Codex shell commands have no network access. The Environments tools provide
-creation, status, SSH and deletion for that project.
+same project VM service as `codex-manager-env`. The launcher pre-approves the
+`status`, `create`, `ssh`, and `delete` tools for noninteractive runs. The VM
+service identifies the project from the caller's Linux UID and enforces the
+owner's creation policy. Codex shell commands have no network access.
 
 ```sh
 sudo apt install python3-venv

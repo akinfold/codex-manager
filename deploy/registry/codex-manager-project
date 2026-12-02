@@ -47,6 +47,7 @@ def run_arguments(workspace):
         str(STATE): "deny",
     }
     filesystem = ", ".join(f"{json.dumps(path)} = {json.dumps(access)}" for path, access in paths.items())
+    environment_tools = ("status", "create", "ssh", "delete")
     config = [
         'approval_policy="never"',
         'default_permissions="project"',
@@ -57,6 +58,11 @@ def run_arguments(workspace):
         'mcp_servers.environments.args=["-I", "/usr/local/libexec/codex-manager-environments-mcp"]',
         "mcp_servers.environments.required=true",
         "mcp_servers.environments.tool_timeout_sec=80",
+        f"mcp_servers.environments.enabled_tools={json.dumps(environment_tools)}",
+        *(
+            f'mcp_servers.environments.tools.{tool}.approval_mode="approve"'
+            for tool in environment_tools
+        ),
     ]
     return [
         "exec", "--strict-config", "--json", "--skip-git-repo-check", "--cd", str(workspace),
