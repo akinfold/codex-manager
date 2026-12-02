@@ -42,7 +42,7 @@ def click_button(name: str) -> str:
 
 @server.tool(structured_output=False)
 def request_sign_in() -> str:
-    """Ask the owner to sign in, then finish the turn so they can return control."""
+    """Ask the owner to check site access, then finish the turn so they can return control."""
     return run("request_sign_in")
 
 

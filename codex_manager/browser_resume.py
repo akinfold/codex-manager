@@ -14,6 +14,8 @@ import uuid
 from websockets.sync.client import unix_connect
 
 TIMEOUT = 15
+CONFIRM_READS = 8
+CONFIRM_INTERVAL = 0.15
 MAX_LINE = 4096
 SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
 INSTRUCTIONS = (
@@ -66,8 +68,36 @@ class _Daemon:
     def send(self, value):
         self.connection.send(json.dumps(value))
 
-    def request(self, method, params, before_send=None):
-        if self.unsafe:
+    def observe(self, message):
+        if not isinstance(message, dict):
+            raise ValueError("Invalid daemon message")
+        if 'method' not in message:
+            return False
+        # This client must never answer daemon approval or other server requests.
+        if 'id' in message:
+            raise ResumeBlocked("Daemon server request pending")
+        params = message.get('params', {})
+        status = params.get('status') if isinstance(params, dict) else None
+        if message['method'] == 'turn/started' or (
+            isinstance(status, dict) and (status.get('type') != 'idle' or status.get('activeFlags'))
+        ):
+            self.unsafe = True
+        return True
+
+    def check_pending(self):
+        for _ in range(512):
+            if self.unsafe:
+                raise ResumeBlocked("Daemon activity changed")
+            try:
+                message = self.connection.recv(timeout=0)
+            except TimeoutError:
+                return
+            if not self.observe(json.loads(message)):
+                raise ResumeBlocked("Unexpected daemon response")
+        raise ResumeBlocked("Too many daemon messages")
+
+    def request(self, method, params, before_send=None, *, allow_activity=False):
+        if self.unsafe and not allow_activity:
             raise ResumeBlocked("Daemon activity changed")
         self.sequence += 1
         request_id = self.sequence
@@ -79,23 +109,12 @@ class _Daemon:
             if remaining <= 0:
                 raise TimeoutError("Daemon deadline reached")
             message = json.loads(self.connection.recv(timeout=remaining))
-            if not isinstance(message, dict):
-                raise ValueError("Invalid daemon message")
-            if 'method' in message:
-                # This client must never answer daemon approval or other server requests.
-                if 'id' in message:
-                    raise ResumeBlocked("Daemon server request pending")
-                params = message.get('params', {})
-                if message['method'] == 'turn/started':
-                    self.unsafe = True
-                status = params.get('status') if isinstance(params, dict) else None
-                if isinstance(status, dict) and (status.get('type') != 'idle' or status.get('activeFlags')):
-                    self.unsafe = True
+            if self.observe(message):
                 continue
             if message.get('id') == request_id:
                 if 'error' in message or 'result' not in message:
                     raise ResumeBlocked("Daemon rejected request")
-                if self.unsafe and method != 'turn/start':
+                if self.unsafe and not allow_activity and method != 'turn/start':
                     raise ResumeBlocked("Daemon activity changed")
                 return message['result']
         raise ResumeBlocked("Too many daemon messages")
@@ -104,8 +123,11 @@ class _Daemon:
         self.request('initialize', {'clientInfo': {'name': 'codex_manager_browser', 'version': '0.1.0'}})
         self.send({'method': 'initialized', 'params': {}})
 
-    def read(self, thread_id, cwd):
-        thread = self.request('thread/read', {'threadId': thread_id, 'includeTurns': True})['thread']
+    def read(self, thread_id, cwd, *, allow_activity=False):
+        thread = self.request(
+            'thread/read', {'threadId': thread_id, 'includeTurns': True},
+            allow_activity=allow_activity,
+        )['thread']
         if thread.get('id') != thread_id or thread.get('cwd') != cwd:
             raise ResumeBlocked("Thread binding mismatch")
         return thread
@@ -117,14 +139,17 @@ def _idle_checkpoint(thread, event_id, expected=None, *, allow_unloaded=False):
     parked_states = {'idle', 'notLoaded'} if allow_unloaded else {'idle'}
     if not isinstance(status, dict) or status.get('type') not in parked_states or status.get('activeFlags') or not isinstance(turns, list) or not turns:
         raise ResumeBlocked("Thread is not parked")
-    last = turns[-1]
-    if last.get('status') != 'completed' or last.get('itemsView', 'full') != 'full':
+    return _checkpoint(turns[-1], event_id, expected)
+
+
+def _checkpoint(turn, event_id, expected=None):
+    if turn.get('status') != 'completed' or turn.get('itemsView', 'full') != 'full':
         raise ResumeBlocked("Checkpoint is incomplete")
-    turn_id = last.get('id')
+    turn_id = turn.get('id')
     if not isinstance(turn_id, str) or not SAFE_ID.fullmatch(turn_id) or (expected is not None and turn_id != expected):
         raise ResumeBlocked("Checkpoint changed")
     wanted = f"Browser sign-in request {event_id}"
-    for item in last.get('items', []):
+    for item in turn.get('items', []):
         if item.get('type') != 'mcpToolCall' or item.get('tool') != 'request_sign_in' or item.get('status') != 'completed' or item.get('error'):
             continue
         result = item.get('result') or {}
@@ -133,6 +158,30 @@ def _idle_checkpoint(thread, event_id, expected=None, *, allow_unloaded=False):
         if any(part.get('type') == 'text' and part.get('text') == wanted for part in result.get('content', [])):
             return turn_id
     raise ResumeBlocked("Browser request marker missing")
+
+
+def _continuation_turn(thread, event_id, checkpoint=None, expected_turn=None):
+    text = marker(event_id) + '\n' + INSTRUCTIONS
+    turns = thread['turns']
+    found = None
+    for index, turn in enumerate(turns):
+        if turn.get('itemsView', 'full') != 'full':
+            raise ResumeBlocked("Incomplete history")
+        turn_id = turn.get('id')
+        user_messages = (item for item in turn.get('items', []) if item.get('type') == 'userMessage')
+        for position, message in enumerate(user_messages):
+            matches = any(part.get('type') == 'text' and part.get('text') == text for part in message.get('content', []))
+            if position == 0 and expected_turn is not None and turn_id == expected_turn and not matches:
+                raise ResumeBlocked("Daemon returned another turn")
+            if not matches:
+                continue
+            if found is not None or position != 0 or index == 0:
+                raise ResumeBlocked("Continuation did not start its own turn")
+            _checkpoint(turns[index - 1], event_id, checkpoint)
+            if not isinstance(turn_id, str) or not SAFE_ID.fullmatch(turn_id):
+                raise ResumeBlocked("Invalid history turn ID")
+            found = turn_id
+    return found
 
 
 def _run(socket_path, operation):
@@ -182,6 +231,7 @@ def continue_task(socket_path, thread_id, cwd, checkpoint, event_id):
             raise ResumeBlocked("Resume binding mismatch")
         _idle_checkpoint(resumed, event_id, checkpoint)
         _idle_checkpoint(daemon.read(thread_id, cwd), event_id, checkpoint)
+        daemon.check_pending()
         sent = False
 
         def sending():
@@ -196,7 +246,14 @@ def continue_task(socket_path, thread_id, cwd, checkpoint, event_id):
             turn_id = result['turn']['id']
             if not isinstance(turn_id, str) or not SAFE_ID.fullmatch(turn_id):
                 raise ValueError("Invalid turn ID")
-            return turn_id
+            # The daemon can acknowledge input before its history shows the user message.
+            for attempt in range(CONFIRM_READS):
+                if attempt:
+                    time.sleep(CONFIRM_INTERVAL)
+                history = daemon.read(thread_id, cwd, allow_activity=True)
+                if _continuation_turn(history, event_id, checkpoint, expected_turn=turn_id) == turn_id:
+                    return turn_id
+            raise ResumeBlocked("Continuation is not confirmed as a new turn")
         except Exception as exc:
             if sent:
                 raise DeliveryUnknown("Continuation delivery is uncertain") from exc
@@ -213,22 +270,7 @@ def reconcile(socket_path, thread_id, cwd, event_id):
         raise ResumeBlocked("Invalid request") from exc
 
     def operation(daemon):
-        thread = daemon.read(thread_id, cwd)
-        matches = set()
-        for turn in thread['turns']:
-            if turn.get('itemsView', 'full') != 'full':
-                raise ResumeBlocked("Incomplete history")
-            for item in turn.get('items', []):
-                if item.get('type') != 'userMessage':
-                    continue
-                if any(part.get('type') == 'text' and part.get('text') == marker(event_id) + '\n' + INSTRUCTIONS for part in item.get('content', [])):
-                    turn_id = turn.get('id')
-                    if not isinstance(turn_id, str) or not SAFE_ID.fullmatch(turn_id):
-                        raise ResumeBlocked("Invalid history turn ID")
-                    matches.add(turn_id)
-        if len(matches) > 1:
-            raise ResumeBlocked("Ambiguous history")
-        return next(iter(matches), None)
+        return _continuation_turn(daemon.read(thread_id, cwd), event_id)
 
     return _run(socket_path, operation)
 

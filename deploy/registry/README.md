@@ -391,7 +391,9 @@ account and is unavailable to both the registry and the project account.
    `root` and mode `0600`. Use the real project slug, daemon chat ID and
    working directory, registry and daemon UIDs, and sites for login and
    verification. Point `check_url` at a read-only HTTPS page. It must return
-   a selector that is specific to the signed-in state.
+   a selector that is specific to the signed-in state. For sites that show
+   a CAPTCHA on the verification page, set the optional
+   `challenge_selector` to a visible element unique to that challenge.
 
    ```json
    {
@@ -403,6 +405,7 @@ account and is unavailable to both the registry and the project account.
      "login_url": "https://app.example.org/login",
      "check_url": "https://app.example.org/account",
      "check_selector": "#signed-in-account",
+     "challenge_selector": "#captcha-challenge",
      "egress_socket": "/run/codex-manager-browser-egress/https.sock"
    }
    ```

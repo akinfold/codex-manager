@@ -12,6 +12,13 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 MAX_REQUEST = 8192
+SIGN_IN_ERRORS = {
+    "sign-in": "Sign-in is required. Call request_sign_in for the owner.",
+    "challenge": "The site requires a CAPTCHA. Call request_sign_in for the owner to complete it.",
+    "forbidden": "The site denied access. Check that the signed-in account has permission.",
+    "network": "The site could not be reached. Try again when it is available.",
+    "ambiguous": "The site returned an unexpected page. Call request_sign_in if the owner should check the browser.",
+}
 
 
 class BrowserError(Exception):
@@ -195,17 +202,26 @@ class Browser:
             response = await probe.goto(
                 self.config["check_url"], timeout=7000, wait_until="domcontentloaded",
             )
-            if response is None:
+            if response is None or response.status >= 500:
                 return "network"
+            page_site = origin(probe.url)
+            same_site = page_site == self.site
+            challenge = self.config.get("challenge_selector")
+            if same_site and challenge and response.status in {200, 401, 403}:
+                if await probe.locator(challenge).first.is_visible():
+                    return "challenge"
             if response.status == 403:
                 return "forbidden"
             if response.status == 401:
                 return "sign-in"
             if response.status != 200:
-                return "network"
-            if origin(probe.url) != self.site:
+                return "ambiguous"
+            if same_site and await probe.locator(self.config["check_selector"]).count():
+                return "ready"
+            login_url = self.config["login_url"]
+            if page_site == origin(login_url) and urlsplit(probe.url).path == urlsplit(login_url).path:
                 return "sign-in"
-            return "ready" if await probe.locator(self.config["check_selector"]).count() else "sign-in"
+            return "ambiguous"
         except (Error, ValueError):
             return "network"
         finally:
@@ -273,9 +289,10 @@ class Browser:
             return {"error": "stale"}
         elif action == "takeover" and self.state in {"requested", "action", "owner"}:
             if self.state != "owner":
-                self.state = "checking"
+                # Keep the request visible so concurrent claims can wait for the same console.
                 await self.reset_browser()
-                await self.page.goto(self.config["login_url"], timeout=7000, wait_until="domcontentloaded")
+                destination = "check_url" if self.outcome == "challenge" else "login_url"
+                await self.page.goto(self.config[destination], timeout=7000, wait_until="domcontentloaded")
                 await self.start_console()
                 self.state = "owner"
         elif action == "verify" and self.state in {"owner", "verified"}:
@@ -328,13 +345,15 @@ class Browser:
         if action == "request_sign_in":
             if result == "ready":
                 return {"error": "The site is already signed in."}
+            if result in {"forbidden", "network"}:
+                return {"error": SIGN_IN_ERRORS[result]}
             self.sign_in = str(uuid4())
             self.outcome = result
             self.state = "requested"
             await self.close_browser()
             return {"text": "Browser sign-in request " + self.sign_in}
         if result != "ready":
-            return {"error": "Sign-in could not be verified. Call request_sign_in for the owner."}
+            return {"error": SIGN_IN_ERRORS[result]}
         if action == "open_page":
             url = params.get("url", "")
             if origin(url) != self.site:
@@ -350,8 +369,11 @@ class Browser:
             return {"text": "Button clicked. Check the site for the result before repeating the action."}
         if action not in {"open_page", "snapshot"}:
             return {"error": "Unknown browser tool."}
-        if await self.check_sign_in() != "ready" or self.state != "ready":
-            return {"error": "Sign-in could not be verified. Call request_sign_in for the owner."}
+        result = await self.check_sign_in()
+        if self.state != "ready":
+            return {"error": "Browser access was revoked."}
+        if result != "ready":
+            return {"error": SIGN_IN_ERRORS[result]}
         snapshot = await self.page.locator("body").aria_snapshot(timeout=3000)
         return {"text": snapshot[:8000]}
 

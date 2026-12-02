@@ -7,7 +7,7 @@
     <section class="section">
       {% if browser.state == "requested" or browser.state == "action" or browser.state == "owner" %}
         <h2>Your input is needed</h2>
-        <p>Codex paused this task for sign-in. Take control of its browser to finish signing in.</p>
+        <p>{{ outcome|default:"Codex paused this task for you to check access in its browser." }}</p>
         <form method="post" action="{% url 'browser-claim' project.slug browser.request_id %}">
           {% csrf_token %}<button class="control primary" type="submit">{% if browser.state == "owner" %}Open browser{% else %}Take control{% endif %}</button>
         </form>

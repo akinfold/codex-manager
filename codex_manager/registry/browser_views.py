@@ -16,9 +16,11 @@ from .views import _project, project_access
 OWNER_SOCKET = "/run/codex-manager-browser/owner.sock"
 RESUME_SOCKET = "/run/codex-manager-browser-resume/resume.sock"
 OUTCOMES = {
-    "sign-in": "Sign-in could not be confirmed. Finish any verification on the site and try again.",
+    "sign-in": "Sign-in could not be confirmed. Sign in on the site and try again.",
+    "challenge": "The site requires a CAPTCHA. Take control to complete it in the browser.",
     "forbidden": "The site denied access. Check that the signed-in account has permission.",
     "network": "The site could not be reached. Try again when it is available.",
+    "ambiguous": "The site returned an unexpected page. Take control to check access.",
     "unavailable": "The browser restarted or could not open. Browser access is paused.",
 }
 
@@ -74,6 +76,7 @@ def overview(request, slug):
     history = project.browser_sign_ins.all()[:10]
     return render(request, "registry/browser.html", {
         "project": project, "browser": status, "history": history,
+        "outcome": OUTCOMES.get(status.get("outcome"), ""),
     })
 
 
@@ -165,7 +168,7 @@ def deliver(event, status):
     released = browser("release", **binding(status))
     if released.get("state") != "ready":
         update_sending(event, state.REQUESTED)
-        return "signed-out"
+        return ""
     result = daemon("continue", status, event.checkpoint)
     if result.get("turn_id"):
         update_sending(event, state.ACCEPTED, result["turn_id"])
@@ -195,8 +198,6 @@ def return_control(request, slug, request_id):
         result = deliver(event, status)
         if result == "blocked":
             messages.error(request, "Codex is busy or the task has changed. Check the original chat before continuing.")
-        elif result == "signed-out":
-            messages.error(request, "Sign-in expired before the task continued. Take control to sign in again.")
     return redirect("browser-task", slug, event.pk)
 
 
