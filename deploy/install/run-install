@@ -1,0 +1,190 @@
+#!/bin/bash
+set -euo pipefail
+
+state=/var/lib/codex-manager-install
+live=$state/current
+pending=$state/pending
+request=$state/request
+hold=$state/hold
+recovery=/var/lib/codex-manager-recovery/hold.json
+database=/var/lib/codex-manager-registry/registry.sqlite3
+install_action=${1:?}
+units=(codex-manager-registry.service codex-manager-registry-worker.service \
+       codex-manager-browser-egress.service codex-manager-browser.service \
+       codex-manager-obsidian-sync.service codex-manager-environments.socket \
+       codex-manager-environments@.service codex-manager-proxmox-expiry.timer \
+       codex-manager-proxmox-expiry.service codex-manager-pilot@.service)
+
+report() {
+    printf '%s\n' "$1" >"$state/status.new"
+    mv -f -- "$state/status.new" "$state/status"
+    printf '%s\n' "$1"
+}
+
+exit_report() {
+    status=$?
+    if (( status != 0 )); then
+        report "Failed: $install_action. See journalctl -u codex-manager-bootstrap.service."
+    fi
+}
+trap exit_report EXIT
+exec 9>"$state/run.lock"
+flock -xn 9
+report "Running: $install_action"
+
+installed_version() {
+    dpkg-query -W -f='${Version}' codex-manager 2>/dev/null || true
+}
+
+package_version() {
+    dpkg-deb --field "$1/candidate.deb" Version
+}
+
+stop_services() {
+    systemctl stop codex-manager-environments.socket codex-manager-proxmox-expiry.timer
+    systemctl stop 'codex-manager-environments@*.service' 'codex-manager-pilot@*.service' \
+        "${units[@]:0:5}" codex-manager-proxmox-expiry.service nginx.service
+}
+
+copy_database() {
+    /usr/bin/python3 - "$1" "$2" <<'PY'
+import sqlite3
+import sys
+from contextlib import closing
+from pathlib import Path
+
+source, target = map(Path, sys.argv[1:])
+with closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True)) as original:
+    with closing(sqlite3.connect(target)) as backup:
+        original.backup(backup)
+        if backup.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
+            sys.exit('Registry database failed the SQLite integrity check.')
+PY
+}
+
+configure() {
+    local bundle=$1
+    export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+    install -d -m 0755 /etc/systemd/system/nginx.service.d
+    cat >/etc/systemd/system/nginx.service.d/10-codex-manager-maintenance.conf <<EOF
+[Unit]
+ConditionPathExists=!$hold
+EOF
+    systemctl daemon-reload
+    apt-get -y --no-install-recommends -o DPkg::Lock::Timeout=120 install ansible-core nginx "$bundle/candidate.deb" "${@:2}"
+    systemctl stop nginx.service
+    ANSIBLE_CONFIG="$bundle/tools/ansible.cfg" /usr/bin/ansible-playbook -i localhost, "$bundle/tools/site.yml" \
+        --extra-vars "@$bundle/vars.json" \
+        --extra-vars "{\"codex_manager_units\": [$(printf '"%s",' "${units[@]:0:${#units[@]}-1}")\"${units[-1]}\"]}"
+}
+
+start_services() {
+    if [[ -e $recovery ]]; then
+        report 'Installed. Service startup is blocked by the recovery hold.'
+        return
+    fi
+    systemctl enable codex-manager-registry.service codex-manager-registry-worker.service nginx.service
+    systemctl start codex-manager-registry.service codex-manager-registry-worker.service nginx.service
+    for name in "${units[@]:0:2}" nginx.service; do systemctl is-active --quiet "$name"; done
+    if [[ -f $live/previously-active ]]; then
+        while IFS= read -r name; do systemctl start "$name"; done <"$live/previously-active"
+    fi
+    report 'Installed and active.'
+}
+
+activate() {
+    if [[ ! -e $hold && -d $live && ! -d $pending ]]; then
+        start_services
+        return
+    fi
+    if [[ -d $pending ]]; then
+        [[ -f $pending/staged ]] || { echo 'Finish staging the candidate before activation.' >&2; exit 1; }
+        if [[ -d $live ]]; then mv -- "$live" "$state/previous-current"; fi
+        mv -- "$pending" "$live"
+    fi
+    [[ -f $live/staged ]] || { echo 'No staged release is available.' >&2; exit 1; }
+    rm -f -- "$hold"
+    rm -rf -- "$state/previous-current"
+    rm -f -- "$live/previous.sqlite3"
+    start_services
+}
+
+install_release() {
+    candidate=$(package_version "$request")
+    if [[ -d $live && ! -e $hold && $candidate == "$(package_version "$live")" ]]; then
+        cmp -- "$request/candidate.deb" "$live/candidate.deb"
+        cmp -- "$request/vars.json" "$live/vars.json"
+        start_services
+        return
+    fi
+    if [[ -d $pending ]]; then
+        cmp -- "$request/candidate.deb" "$pending/candidate.deb"
+        cmp -- "$request/vars.json" "$pending/vars.json"
+    else
+        if [[ -f $database && ! -d $live ]]; then
+            echo 'Existing unmanaged registry data. Use the recovery procedure to migrate it.' >&2
+            exit 1
+        fi
+        if [[ -d $live ]]; then
+            [[ $(installed_version) == "$(package_version "$live")" ]] || {
+                echo 'Installed package does not match the managed release.' >&2; exit 1;
+            }
+            dpkg --compare-versions "$candidate" gt "$(package_version "$live")" || {
+                echo 'Choose a newer release. Use rollback for a staged upgrade.' >&2; exit 1;
+            }
+        fi
+        scratch=$(mktemp -d "$state/.pending.XXXXXXXX")
+        cp -a -- "$request/." "$scratch/"
+        if [[ -d $live ]]; then
+            systemctl list-units --plain --no-legend --state=active \
+                "${units[@]:2:7}" 'codex-manager-pilot@*.service' |
+                cut -d ' ' -f 1 >"$scratch/previously-active"
+        fi
+        mv -- "$scratch" "$pending"
+    fi
+    touch "$hold"
+    if [[ ! -f $pending/checkpoint ]]; then
+        if [[ -d $live ]]; then
+            stop_services
+            copy_database "$database" "$pending/previous.sqlite3.new"
+            mv -f -- "$pending/previous.sqlite3.new" "$pending/previous.sqlite3"
+        fi
+        touch "$pending/checkpoint"
+    fi
+    configure "$pending"
+    touch "$pending/staged"
+    if [[ -d $live ]] || /usr/bin/python3 -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1]))["registry_stage"])' "$pending/vars.json"; then
+        report 'Staged. Run bootstrap activate to start this release.'
+    else
+        activate
+    fi
+}
+
+rollback() {
+    if [[ -d $state/rolled-back && ! -d $pending ]]; then
+        rm -f -- "$hold"
+        rm -rf -- "$state/rolled-back"
+        start_services
+        return
+    fi
+    [[ -e $hold && -d $live && -f $pending/previous.sqlite3 ]] || {
+        echo 'A staged upgrade with a database checkpoint is required.' >&2; exit 1;
+    }
+    stop_services
+    install -o codex-manager-registry -g codex-manager-registry -m 0660 "$pending/previous.sqlite3" "$database.before-rollback"
+    rm -f -- "$database-wal" "$database-shm" "$database-journal"
+    mv -f -- "$database.before-rollback" "$database"
+    configure "$live" --allow-downgrades
+    mv -- "$pending" "$state/rolled-back"
+    rm -f -- "$hold"
+    rm -rf -- "$state/rolled-back"
+    start_services
+    report 'Rolled back to the previous release.'
+}
+
+case $install_action in
+    install) install_release ;;
+    activate) activate ;;
+    rollback) rollback ;;
+    *) exit 2 ;;
+esac

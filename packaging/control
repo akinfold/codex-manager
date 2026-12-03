@@ -1,12 +1,14 @@
 Package: codex-manager
-Version: 0.1.0~pilot2
+Version: 0.1.0~rc1
 Architecture: all
 Section: admin
 Priority: optional
 Maintainer: Roman Akinfeev <875413+akinfold@users.noreply.github.com>
 Homepage: https://github.com/akinfold/codex-manager
-Depends: python3 (>= 3.10), python3-websockets (>= 15), systemd
-Description: Fixed-thread continuation pilot for a remote Codex daemon
- Provides a loopback-only web form and a systemd service template.
- The form can send a configured prompt to a configured Codex thread
- through the project user's existing Codex daemon socket.
+Depends: acl, ca-certificates, git, gunicorn, libjs-jquery, openssh-client, openssl, python3 (>= 3.12), python3-cryptography, python3-django (>= 3:5.2), python3-venv, python3-websockets (>= 15), python3-whitenoise, sudo, systemd, util-linux
+Recommends: novnc, python3-uvicorn
+Description: Self-hosted remote Codex project manager
+ Provides a project registry, background workers, browser and environment
+ integration, recovery tools, and a compatible continuation pilot.
+ Services require operator-led bootstrap and are never enabled or restarted
+ by installation or upgrade.

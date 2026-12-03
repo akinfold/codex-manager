@@ -1,0 +1,195 @@
+---
+- name: Create the registry service group
+  ansible.builtin.group:
+    name: codex-manager-registry
+    system: true
+
+- name: Create the registry service accounts
+  ansible.builtin.user:
+    name: "{{ item }}"
+    group: codex-manager-registry
+    system: true
+    create_home: false
+    shell: /usr/sbin/nologin
+  loop:
+    - codex-manager-registry
+    - codex-manager-worker
+
+- name: Create configuration and state directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: "{{ item.group | default('root') }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /etc/codex-manager, mode: '0755'}
+    - {path: /var/lib/codex-manager-recovery, mode: '0755'}
+    - {path: /srv/codex, mode: '0755'}
+    - {path: /srv/codex/projects, group: codex-manager-registry, mode: '0751'}
+    - {path: /var/lib/codex-manager-registry, group: codex-manager-registry, mode: '2770'}
+    - {path: /usr/local/libexec, mode: '0755'}
+
+- name: Inherit registry group access for database sidecars
+  ansible.builtin.command: setfacl -m d:u::rwx,d:g::rwx,d:o::--- /var/lib/codex-manager-registry
+  changed_when: false
+
+- name: Create the Django key if absent
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - |
+        import os, secrets, tempfile
+        from pathlib import Path
+        key = Path('/var/lib/codex-manager-registry/django-key')
+        fd, scratch = tempfile.mkstemp(dir=key.parent)
+        try:
+            with os.fdopen(fd, 'w') as stream:
+                stream.write(secrets.token_urlsafe(64) + '\n')
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.link(scratch, key)
+        finally:
+            os.unlink(scratch)
+    creates: /var/lib/codex-manager-registry/django-key
+  no_log: true
+
+- name: Restrict the Django key to the registry accounts
+  ansible.builtin.file:
+    path: /var/lib/codex-manager-registry/django-key
+    owner: root
+    group: codex-manager-registry
+    mode: '0640'
+
+- name: Configure the system helper permission
+  ansible.builtin.copy:
+    src: /usr/share/doc/codex-manager/registry/sudoers
+    dest: /etc/sudoers.d/codex-manager-registry
+    remote_src: true
+    owner: root
+    group: root
+    mode: '0440'
+    validate: /usr/sbin/visudo -cf %s
+
+- name: Expose packaged integration entry points
+  ansible.builtin.file:
+    src: "/usr/lib/codex-manager/libexec/{{ item }}"
+    dest: "/usr/local/{{ 'bin' if item == 'codex-manager-project' else 'libexec' }}/{{ item }}"
+    state: link
+  loop:
+    - codex-manager-project
+    - codex-manager-environments-mcp
+    - codex-manager-browser-mcp
+    - codex-manager-labctl
+
+- name: Configure registry HTTPS settings
+  ansible.builtin.template:
+    src: registry.env.j2
+    dest: /etc/codex-manager/registry.env
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Create service override directories
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.d"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop: "{{ codex_manager_units }}"
+
+- name: Prevent managed units from starting during maintenance and recovery
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item }}.d/10-codex-manager-management.conf"
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      [Unit]
+      ConditionPathExists=!/var/lib/codex-manager-install/hold
+      ConditionPathExists=!/var/lib/codex-manager-recovery/hold.json
+      {% if item in ['codex-manager-registry.service', 'codex-manager-registry-worker.service'] %}
+
+      [Service]
+      EnvironmentFile=/etc/codex-manager/registry.env
+      {% endif %}
+  loop: "{{ codex_manager_units }}"
+
+- name: Configure the reverse proxy connection headers
+  ansible.builtin.copy:
+    dest: /etc/nginx/conf.d/codex-manager-websocket.conf
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      map $http_upgrade $codex_manager_connection {
+          default upgrade;
+          '' close;
+      }
+
+- name: Configure the restricted HTTPS listener
+  ansible.builtin.template:
+    src: registry.conf.j2
+    dest: /etc/nginx/sites-available/codex-manager
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Disable the default Nginx page on this dedicated host
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+
+- name: Enable the Codex Manager HTTPS site
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/codex-manager
+    src: /etc/nginx/sites-available/codex-manager
+    state: link
+
+- name: Verify the reverse proxy configuration
+  ansible.builtin.command: /usr/sbin/nginx -t
+  changed_when: false
+
+- name: Apply registry migrations and verify release settings
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/runuser
+      - -u
+      - codex-manager-registry
+      - --
+      - /usr/bin/python3
+      - -B
+      - -m
+      - django
+      - "{{ item.operation }}"
+      - --settings=codex_manager.registry.settings
+      - "{{ item.option }}"
+    chdir: /opt/codex-manager-registry
+  environment:
+    CODEX_MANAGER_REGISTRY_HOST: "{{ registry_host }}"
+    CODEX_MANAGER_LOOPBACK_HTTP: '0'
+  loop:
+    - {operation: migrate, option: --noinput}
+    - {operation: collectstatic, option: --noinput}
+- name: Allow registry and worker database writes
+  ansible.builtin.file:
+    path: /var/lib/codex-manager-registry/registry.sqlite3
+    group: codex-manager-registry
+    mode: '0660'
+
+- name: Reload service definitions
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Reject insecure deployment settings
+  ansible.builtin.command: >-
+    /usr/sbin/runuser -u codex-manager-registry -- /usr/bin/python3 -B -m django check
+    --settings=codex_manager.registry.settings --deploy --fail-level=WARNING
+  args:
+    chdir: /opt/codex-manager-registry
+  environment:
+    CODEX_MANAGER_REGISTRY_HOST: "{{ registry_host }}"
+    CODEX_MANAGER_LOOPBACK_HTTP: '0'
+  changed_when: false

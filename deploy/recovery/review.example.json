@@ -1,0 +1,14 @@
+{
+  "snapshot_id": "replace-with-inspected-snapshot-id",
+  "operator": "",
+  "old_host_fenced": "",
+  "jobs": "",
+  "browser_and_dispatch": "",
+  "vm_resources": "",
+  "models_and_codex": "",
+  "integrations_and_credentials": "",
+  "paths_and_owners": "",
+  "service_configuration": "",
+  "vault_and_git": "",
+  "services_to_start": ["codex-manager-registry.service"]
+}

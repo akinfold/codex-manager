@@ -6,11 +6,14 @@
 Codex Manager is a self-hosted tool for managing projects on a remote Codex host.
 
 The project registry lets owners create and archive remote workspaces, track
-tasks and download files. [Install the registry from source](deploy/registry/README.md).
+tasks and download files. The Debian release candidate packages the registry,
+workers, service units, recovery tools, and continuation pilot for Ubuntu Server
+26.04 LTS. Use the release archive's operator-led installer after
+[verifying its provenance](packaging/README.Debian#verify-a-release-archive).
+Package installation and upgrades do not start or restart services.
 
-The Debian package ships the continuation pilot. Its browser form sends a
-predefined prompt to an existing Codex chat and shows whether the turn
-completed or needs your attention.
+The continuation pilot sends a predefined prompt to an existing Codex chat
+and shows whether the turn completed or needs your attention.
 
 [Download a release](https://github.com/akinfold/codex-manager/releases) ·
 [Configure the service](packaging/README.Debian)
@@ -54,7 +57,7 @@ installed at `/usr/share/doc/codex-manager/README.Debian`.
 On Ubuntu 26.04 LTS, run the pilot and registry tests with the system Python.
 
 ```sh
-sudo apt install libjs-jquery python3-django python3-websockets python3-whitenoise
+sudo apt install acl libjs-jquery python3-cryptography python3-django python3-websockets python3-whitenoise
 export CODEX_MANAGER_STATE_DIR=$(mktemp -d)
 python3 -c 'import secrets; print(secrets.token_urlsafe(64))' > "$CODEX_MANAGER_STATE_DIR/django-key"
 python3 -B -m unittest discover -s tests
@@ -68,7 +71,7 @@ unset CODEX_MANAGER_STATE_DIR
 GitHub Actions runs the tests, builds the Debian package, and checks that
 APT can install and remove it. Branch and pull request runs keep the package
 as a workflow artifact. A version tag also publishes a GitHub release with the
-package and its SHA-256 checksum. Set the Debian version in
+package, installer archive, checksums, and signed provenance. Set the Debian version in
 [`packaging/control`](packaging/control) before tagging. For example,
 `0.1.0~pilot2` maps to `v0.1.0-pilot2`.
 

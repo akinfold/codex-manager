@@ -187,3 +187,9 @@ class BrowserSignIn(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class FirstRunCode(models.Model):
+    digest = models.CharField(max_length=64)
+    expires_at = models.DateTimeField()
+    used = models.BooleanField(default=False)

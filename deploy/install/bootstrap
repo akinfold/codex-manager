@@ -1,0 +1,102 @@
+#!/bin/bash
+set -euo pipefail
+
+usage() {
+    cat <<'HELP'
+Usage:
+  sudo ./install/bootstrap --package FILE --host DNS_NAME --bind IPV4 \
+      --allow IPV4_CIDR --certificate FILE --private-key FILE [--stage]
+  sudo ./install/bootstrap status|activate|rollback
+HELP
+}
+
+[[ ${1:-} != --help ]] || { usage; exit 0; }
+[[ $EUID -eq 0 ]] || { echo 'Run the bootstrap as root.' >&2; exit 1; }
+source_dir=$(dirname "$(readlink -f "$0")")
+state=/var/lib/codex-manager-install
+unit=codex-manager-bootstrap
+install -d -m 0700 "$state"
+exec 8>"$state/submit.lock"
+flock -x 8
+
+case ${1:-} in
+    status)
+        if [[ -f $state/status ]]; then cat "$state/status"; else echo 'No installation has been queued.'; fi
+        exit 0
+        ;;
+    activate|rollback)
+        [[ $# -eq 1 ]] || { usage >&2; exit 2; }
+        [[ -x $state/pending/tools/run-install || -x $state/current/tools/run-install ]] || { echo 'No installation is staged.' >&2; exit 1; }
+        action=$1
+        ;;
+    *) action=install ;;
+esac
+
+if [[ $(systemctl show --property=ActiveState --value "$unit.service") =~ ^(active|activating|deactivating|reloading)$ ]]; then
+    echo 'An installation operation is already running.' >&2
+    exit 1
+fi
+
+if [[ $action == install ]]; then
+    package= host= bind= allow= certificate= private_key= stage=false
+    while (( $# )); do
+        case $1 in
+            --package) package=${2:?}; shift ;;
+            --host) host=${2:?}; shift ;;
+            --bind) bind=${2:?}; shift ;;
+            --allow) allow=${2:?}; shift ;;
+            --certificate) certificate=${2:?}; shift ;;
+            --private-key) private_key=${2:?}; shift ;;
+            --stage) stage=true ;;
+            *) usage >&2; exit 2 ;;
+        esac
+        shift
+    done
+    [[ -f $package && -f $certificate && -f $private_key ]] || { usage >&2; exit 2; }
+    package=$(readlink -f "$package")
+    certificate=$(readlink -f "$certificate")
+    private_key=$(readlink -f "$private_key")
+    request=$(mktemp -d "$state/.request.XXXXXXXX")
+    trap 'rm -rf -- "$request"' EXIT
+    /usr/bin/python3 - "$host" "$bind" "$allow" "$certificate" "$private_key" "$stage" >"$request/vars.json" <<'PY'
+import ipaddress
+import json
+import re
+import sys
+
+host, bind, allow, certificate, key, stage = sys.argv[1:]
+label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+if len(host) > 253 or not re.fullmatch(rf"{label}(?:\.{label})+", host):
+    sys.exit("Use a lower-case DNS name dedicated to Codex Manager.")
+for argument in [certificate, key]:
+    if not re.fullmatch(r"/[a-zA-Z0-9_./-]+", argument):
+        sys.exit("Use certificate and key paths without whitespace or shell characters.")
+try:
+    bind = str(ipaddress.IPv4Address(bind))
+    allow = str(ipaddress.IPv4Network(allow))
+except ValueError as exc:
+    sys.exit(str(exc))
+if bind == "0.0.0.0" or allow == "0.0.0.0/0":
+    sys.exit("Choose a listener address and restrict access to the intended client network.")
+json.dump({"registry_host": host, "registry_bind": bind, "registry_allow": allow,
+           "registry_certificate": certificate, "registry_private_key": key,
+           "registry_stage": stage == "true"}, sys.stdout)
+PY
+    [[ $(dpkg-deb --field "$package" Package) == codex-manager ]] || { echo 'Expected a Codex Manager package.' >&2; exit 2; }
+    install -m 0600 "$package" "$request/candidate.deb"
+    cp -a -- "$source_dir" "$request/tools"
+    rm -rf -- "$state/request"
+    mv -- "$request" "$state/request"
+    trap - EXIT
+fi
+
+if [[ $action == install ]]; then
+    runner=$state/request/tools/run-install
+else
+    runner=$state/pending/tools/run-install
+    [[ -x $runner ]] || runner=$state/current/tools/run-install
+fi
+systemctl reset-failed "$unit.service" 2>/dev/null || true
+printf '%s\n' "Queued: $action" >"$state/status"
+systemd-run --quiet --collect --unit="$unit" --property=Type=exec -- "$runner" "$action"
+echo "Follow the log with: sudo journalctl -fu $unit.service"

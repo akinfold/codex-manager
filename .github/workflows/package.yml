@@ -25,10 +25,13 @@ jobs:
       - name: Install test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libjs-jquery python3-cryptography python3-django python3-websockets python3-whitenoise
+          sudo apt-get install -y --no-install-recommends acl libjs-jquery python3-cryptography python3-django python3-websockets python3-whitenoise
 
       - name: Run unit tests
         run: /usr/bin/python3 -B -m unittest discover -s tests
+
+      - name: Test offline recovery with file ownership and ACLs
+        run: sudo /usr/bin/python3 -B -m unittest discover -s tests -p test_recovery.py
 
       - name: Test project registry
         shell: bash
@@ -44,7 +47,7 @@ jobs:
       - name: Build and validate package
         shell: bash
         run: |
-          ./packaging/build-deb dist
+          ./packaging/build-release dist
           cd dist
           package=(codex-manager_*_all.deb)
           test "${#package[@]}" -eq 1
@@ -55,14 +58,10 @@ jobs:
                   "$GITHUB_REF_NAME" "$version" "$expected_tag" >&2
               exit 1
           fi
-          # Use a filename GitHub keeps unchanged when it publishes the asset.
-          release_name=$(printf '%s' "${package[0]}" | LC_ALL=C tr -c 'a-zA-Z0-9._-' '.')
-          if [[ "$release_name" != "${package[0]}" ]]; then
-              mv -- "${package[0]}" "$release_name"
-          fi
-          sha256sum "$release_name" > SHA256SUMS
+          sha256sum -c SHA256SUMS
           cd ..
-          bash tests/check-package "dist/$release_name"
+          bash packaging/check-package "dist/${package[0]}"
+          bash tests/check-package "dist/${package[0]}"
 
       - name: Save package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -71,6 +70,8 @@ jobs:
           path: |
             dist/*.deb
             dist/SHA256SUMS
+            dist/*.tar.gz
+            dist/manifest.json
           if-no-files-found: error
           retention-days: 14
 
@@ -82,11 +83,23 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: debian-package
           path: dist
+
+      - name: Attest the release payload
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: |
+            dist/*.deb
+            dist/*.tar.gz
+            dist/manifest.json
+            dist/SHA256SUMS
 
       - name: Publish package and checksum
         shell: bash
@@ -102,7 +115,7 @@ jobs:
           if [[ "$version" == *~* ]]; then
               options+=(--prerelease)
           fi
-          gh release create "$GITHUB_REF_NAME" "${package[0]}" SHA256SUMS \
+          gh release create "$GITHUB_REF_NAME" "${package[0]}" *.tar.gz manifest.json SHA256SUMS \
               --verify-tag --title "Codex Manager $GITHUB_REF_NAME" \
-              --notes 'Download the Debian package for Ubuntu 26.04 LTS and verify it with `SHA256SUMS`. See the repository README for installation and setup.' \
+              --notes 'Download the release archive for Ubuntu Server 26.04 LTS. Verify GitHub provenance with `gh attestation verify FILE -R akinfold/codex-manager` before extraction, then check `SHA256SUMS`. See packaging/README.Debian for operator-led bootstrap.' \
               --generate-notes "${options[@]}"

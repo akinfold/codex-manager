@@ -3,7 +3,16 @@ set -e
 
 if [ "$1" = remove ]; then
     if [ -d /run/systemd/system ]; then
-        systemctl stop 'codex-manager-pilot@*.service'
+        systemctl stop 'codex-manager-pilot@*.service' \
+            codex-manager-registry.service codex-manager-registry-worker.service \
+            codex-manager-browser.service codex-manager-browser-egress.service \
+            codex-manager-obsidian-sync.service codex-manager-environments.socket \
+            'codex-manager-environments@*.service' codex-manager-proxmox-expiry.timer \
+            codex-manager-proxmox-expiry.service
     fi
-    systemctl --root=/ disable codex-manager-pilot@.service
+    systemctl --root=/ disable codex-manager-pilot@.service \
+        codex-manager-registry.service codex-manager-registry-worker.service \
+        codex-manager-browser.service codex-manager-browser-egress.service \
+        codex-manager-obsidian-sync.service codex-manager-environments.socket \
+        codex-manager-proxmox-expiry.timer
 fi

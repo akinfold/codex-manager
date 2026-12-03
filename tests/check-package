@@ -5,7 +5,10 @@ package=$(realpath "$1")
 project_user=$(id -un)
 unit="codex-manager-pilot@$project_user.service"
 config="/etc/codex-manager/pilots/$project_user.json"
-if [[ "$EUID" == 0 ]] || sudo test -e "$config" || dpkg-query -W codex-manager >/dev/null 2>&1; then
+if [[ "$EUID" == 0 ]] || sudo test -e "$config" || dpkg-query -W codex-manager >/dev/null 2>&1 ||
+    sudo test -e /opt/codex-manager-registry ||
+    sudo test -e /var/lib/codex-manager-registry ||
+    sudo test -e /etc/systemd/system/codex-manager-registry.service; then
     echo 'Run this check as an unprivileged user on a fresh Ubuntu test host.' >&2
     exit 1
 fi

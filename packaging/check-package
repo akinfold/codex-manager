@@ -1,0 +1,45 @@
+#!/bin/bash
+set -euo pipefail
+package=$(realpath "$1")
+source_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+state=$(mktemp -d)
+trap 'rm -rf -- "$state"' EXIT
+dpkg-deb -x "$package" "$state/payload"
+dpkg-deb -e "$package" "$state/control"
+cmp "$source_dir/packaging/preinst" "$state/control/preinst"
+sh -n "$state/control/preinst"
+python3 - "$source_dir" "$state/payload" <<'PY'
+from pathlib import Path
+import sys
+source, payload = map(Path, sys.argv[1:])
+for path in (source / 'codex_manager').rglob('*'):
+    if path.is_file() and '__pycache__' not in path.parts and path.suffix not in {'.pyc', '.pyo'}:
+        installed = payload / 'opt/codex-manager-registry' / path.relative_to(source)
+        assert installed.read_bytes() == path.read_bytes(), path
+for module in ('__init__.py', 'prototype.py'):
+    assert (payload / 'usr/lib/codex-manager/codex_manager' / module).read_bytes() == (source / 'codex_manager' / module).read_bytes()
+for tree in ('install', 'recovery'):
+    for path in (source / 'deploy' / tree).rglob('*'):
+        if path.is_file() and '__pycache__' not in path.parts and path.suffix != '.pyc':
+            assert (payload / 'usr/lib/codex-manager' / tree / path.relative_to(source / 'deploy' / tree)).read_bytes() == path.read_bytes(), path
+assert not (payload / 'etc').exists()
+assert not (payload / 'var').exists()
+assert not (payload / 'usr/local').exists()
+PY
+# Maintainer scripts must leave running code and operator state alone on upgrade.
+mkdir "$state/bin"
+cat > "$state/bin/systemctl" <<'FAKE'
+#!/bin/sh
+printf '%s\n' "$*" >> "$SYSTEMCTL_LOG"
+FAKE
+chmod +x "$state/bin/systemctl"
+export SYSTEMCTL_LOG="$state/systemctl.log"
+export PATH="$state/bin:$PATH"
+sh "$state/control/prerm" upgrade
+sh "$state/control/postrm" upgrade
+sh "$state/control/postinst" configure 0.1.0~pilot2
+if test -f "$SYSTEMCTL_LOG" && grep -Ev '^daemon-reload$' "$SYSTEMCTL_LOG"; then
+    echo 'Upgrade changed service state.' >&2
+    exit 1
+fi
+echo 'Full payload and upgrade maintainer-script checks passed.'

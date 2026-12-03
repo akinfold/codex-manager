@@ -1,0 +1,23 @@
+{% extends 'registry/base.html' %}
+{% block title %}Set up Codex Manager{% endblock %}
+{% block content %}
+<div class="auth-panel stack">
+  <div>
+    <h1>Set up Codex Manager</h1>
+    <p class="sub">Enter the one-time setup code and choose credentials for the registry owner.</p>
+  </div>
+  <form method="post" class="stack">
+    {% csrf_token %}
+    {% if form.non_field_errors %}<div class="form-errors" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+    {% for field in form %}
+      <div class="field">
+        <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+        {{ field }}
+        {% if field.errors %}<div class="form-errors" role="alert">{{ field.errors }}</div>{% endif %}
+        {% if field.help_text %}<div class="sub">{{ field.help_text }}</div>{% endif %}
+      </div>
+    {% endfor %}
+    <button class="control primary" type="submit">Create owner</button>
+  </form>
+</div>
+{% endblock %}

@@ -1,10 +1,11 @@
 from django.urls import path
 
-from . import browser_views, views
+from . import browser_views, first_run, views
 from .admin import site
 
 urlpatterns = [
     path("", views.projects, name="projects"),
+    path("setup/", first_run.setup, name="first-run"),
     path("sign-in/", views.RegistryLogin.as_view(), name="login"),
     path("sign-out/", views.RegistryLogout.as_view(), name="logout"),
     path("new-project/", views.new_project, name="project-new"),

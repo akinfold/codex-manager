@@ -1,6 +1,97 @@
-# Codex Manager pilot on Ubuntu
+# Codex Manager on Ubuntu Server 26.04 LTS
 
-The package installs a fixed-thread web form. It uses an existing Codex
+The release candidate packages the complete project registry, Python modules,
+static sources, migrations, service units, recovery tools, and continuation pilot.
+The canonical application directory is `/opt/codex-manager-registry`.
+The pilot keeps its existing files at `/usr/lib/codex-manager/codex_manager`
+so upgrades from pilot packages retain the same directory layout.
+
+Installation and upgrades only reload systemd unit definitions. They do not
+create accounts, provision secrets, migrate databases, collect static files,
+enable services, start services, or restart a running instance. Use the release
+archive's `install/bootstrap` for operator-led setup. Enable Ubuntu's `universe`
+repository before running bootstrap. It uses APT to install the application,
+`ansible-core`, and `nginx`.
+
+The package includes helper executables under `/usr/lib/codex-manager/libexec`.
+Bootstrap creates compatibility links in `/usr/local/bin` and `/usr/local/libexec`.
+Optional Codex, Obsidian, Playwright, browser, and MCP runtimes require separate
+provisioning. The package does not download these tools during installation.
+
+## Verify a release archive
+
+The release workflow publishes the `.deb`, a `.tar.gz` bundle, `manifest.json`,
+and `SHA256SUMS`. The bundle includes the same package, `install/` roles and
+bootstrap, `recovery/`, license, documentation, and a version and compatibility
+manifest with SHA-256 digests. The release tag for Debian version `0.1.0~rc1`
+is `v0.1.0-rc1`. Existing pilot tags and the `debian-package` CI artifact remain
+available.
+
+Before extracting or running downloaded files, verify the GitHub signed build
+attestation with a current GitHub CLI. Replace `RELEASE.tar.gz` with the downloaded
+archive name:
+
+```sh
+gh attestation verify RELEASE.tar.gz -R akinfold/codex-manager \
+    --signer-workflow akinfold/codex-manager/.github/workflows/package.yml
+sha256sum -c SHA256SUMS
+tar -xzf RELEASE.tar.gz
+cd codex-manager-0.1.0-rc1
+sha256sum -c SHA256SUMS
+```
+
+The outer checksum list covers the archive, package, and manifest. GitHub also
+attests these individual release files. Checksums detect corruption; the signed
+attestation establishes the repository and workflow identity. Follow
+[GitHub's artifact attestation guide](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
+and the [GitHub CLI verification reference](https://cli.github.com/manual/gh_attestation_verify)
+when verifying provenance.
+
+## Install the registry
+
+Use a dedicated Ubuntu Server 26.04 LTS host with systemd. Prepare a DNS name,
+a matching TLS certificate and private key, and the IPv4 subnet of the clients
+that may reach the registry. The bootstrap replaces the default Nginx site.
+Use restrictive key permissions and set up certificate renewal separately.
+
+```sh
+sudo ./install/bootstrap --package codex-manager_0.1.0.rc1_all.deb \
+    --host manager.example.org --bind 192.0.2.10 --allow 192.0.2.0/24 \
+    --certificate /etc/ssl/certs/manager.pem \
+    --private-key /etc/ssl/private/manager.key
+sudo ./install/bootstrap status
+sudo journalctl -u codex-manager-bootstrap.service -n 50
+```
+
+The systemd job continues if the SSH session closes. If an install was
+interrupted, rerun the same command with the same package and settings.
+When status shows `Installed and active.`, generate the first owner setup code
+on the server:
+
+```sh
+cd /opt/codex-manager-registry
+sudo -u codex-manager-registry /usr/bin/python3 -B -m django issue_setup_code \
+    --settings=codex_manager.registry.settings
+```
+
+Open `https://manager.example.org/setup/` and use the single-use code within
+30 minutes. Store it privately until you use it. After setup, sign in at the
+registry URL.
+
+## Stage or roll back an upgrade
+
+Back up the deployment and finish running tasks before starting an upgrade.
+Extract and verify the new release, then repeat the install command with the
+new package. Bootstrap stops the managed services, saves a registry database
+checkpoint, and runs migrations. Once status shows `Staged.`, choose
+`sudo ./install/bootstrap activate` to start the new version or
+`sudo ./install/bootstrap rollback` to restore the prior package and database.
+Activation closes this rollback window. Use an offline backup for recovery
+after activation. See `recovery/README.md` in the release archive.
+
+## Configure a continuation pilot
+
+The fixed-thread web form uses an existing Codex
 daemon that runs under a dedicated, non-root project account. Set up the
 daemon, sign in, and create the test thread before configuring the form.
 Ubuntu 26.04 LTS needs the `universe` repository for `python3-websockets`.
@@ -48,6 +139,24 @@ the password. Keep the listener behind the SSH forward.
 
 Package upgrades leave running instances in place. Once the Codex turn
 has finished, restart the instance to load the new code. Package removal
-stops and disables its service instances. Configurations, tokens, and
+stops and disables the packaged services. Configurations, tokens, and
 SQLite journals belong to the administrator and are retained, including
 after purge.
+
+## Build from a trusted checkout
+
+Build on Ubuntu Server 26.04 LTS with `dpkg-deb`, GNU coreutils, tar, Git,
+and Python 3 available:
+
+```sh
+./packaging/build-release dist
+./packaging/check-package dist/codex-manager_0.1.0.rc1_all.deb
+```
+
+`SOURCE_DATE_EPOCH` controls archive timestamps. Local builds produce checksums
+but no trusted signature. Only the tag release workflow creates GitHub signed
+attestations. After an upgrade, finish running tasks, back up persistent state,
+and run the operator-led upgrade procedure before restarting services.
+Removal and purge retain administrator configuration, secrets, databases,
+project files, and backup data. Deleting that persistent data is a separate
+operator action.

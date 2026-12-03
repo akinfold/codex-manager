@@ -10,7 +10,8 @@ PROJECT_HELPER = os.environ.get(
 
 SECRET_KEY = (STATE_DIR / "django-key").read_text().strip()
 DEBUG = False
-ALLOWED_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
+REGISTRY_HOST = os.environ.get("CODEX_MANAGER_REGISTRY_HOST", "")
+ALLOWED_HOSTS = [REGISTRY_HOST] if REGISTRY_HOST else ["localhost", "127.0.0.1", "[::1]"]
 ROOT_URLCONF = "codex_manager.registry.urls"
 WSGI_APPLICATION = "codex_manager.registry.wsgi.application"
 
@@ -74,7 +75,7 @@ CSRF_COOKIE_HTTPONLY = True
 X_FRAME_OPTIONS = "DENY"
 SECURE_REFERRER_POLICY = "same-origin"
 
-# The registry listens on loopback for an SSH local forward.
+# The installed HTTPS proxy replaces the forwarded scheme before passing the request.
 LOOPBACK_HTTP = os.environ.get("CODEX_MANAGER_LOOPBACK_HTTP") == "1"
 SESSION_COOKIE_SECURE = not LOOPBACK_HTTP
 CSRF_COOKIE_SECURE = not LOOPBACK_HTTP
@@ -82,3 +83,6 @@ SECURE_SSL_REDIRECT = not LOOPBACK_HTTP
 SECURE_HSTS_SECONDS = 0 if LOOPBACK_HTTP else 31536000
 SECURE_HSTS_INCLUDE_SUBDOMAINS = not LOOPBACK_HTTP
 SECURE_HSTS_PRELOAD = not LOOPBACK_HTTP
+
+if REGISTRY_HOST and not LOOPBACK_HTTP:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

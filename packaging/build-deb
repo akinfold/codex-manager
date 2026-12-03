@@ -17,12 +17,33 @@ trap 'exit 1' HUP INT TERM
 
 payload="$build_dir/payload"
 install -Dm644 "$packaging_dir/control" "$payload/DEBIAN/control"
-for script in postinst prerm postrm; do
+for script in preinst postinst prerm postrm; do
     install -Dm755 "$packaging_dir/$script" "$payload/DEBIAN/$script"
 done
+# Keep the deployed registry path and the pilot's existing files.
+mkdir -p "$payload/opt/codex-manager-registry" "$payload/usr/lib/codex-manager"
+(cd "$source_dir" && tar --exclude='__pycache__' --exclude='*.pyc' --exclude='*.pyo' -cf - codex_manager) |
+    (cd "$payload/opt/codex-manager-registry" && tar -xf -)
 for module in __init__.py prototype.py; do
-    install -Dm644 "$source_dir/codex_manager/$module" \
-        "$payload/usr/lib/codex-manager/codex_manager/$module"
+    install -Dm644 "$source_dir/codex_manager/$module" "$payload/usr/lib/codex-manager/codex_manager/$module"
+done
+for unit in "$source_dir"/deploy/registry/*.service "$source_dir"/deploy/registry/*.socket "$source_dir"/deploy/registry/*.timer; do
+    install -Dm644 "$unit" "$payload/usr/lib/systemd/system/${unit##*/}"
+done
+for helper in codex-manager-project codex-manager-environments-mcp codex-manager-browser-mcp; do
+    install -Dm755 "$source_dir/deploy/registry/$helper" "$payload/usr/lib/codex-manager/libexec/$helper"
+done
+install -Dm755 "$source_dir/codex_manager/registry/proxmox_broker.py" \
+    "$payload/usr/lib/codex-manager/libexec/codex-manager-labctl"
+for tree in recovery install; do
+    test -d "$source_dir/deploy/$tree"
+    mkdir -p "$payload/usr/lib/codex-manager/$tree"
+    (cd "$source_dir/deploy/$tree" && tar --exclude='__pycache__' --exclude='*.pyc' -cf - .) |
+        (cd "$payload/usr/lib/codex-manager/$tree" && tar -xf -)
+done
+mkdir -p "$payload/usr/share/doc/codex-manager/registry"
+for example in README.md sudoers browser-asgi.conf browser-resume.service.example chromium.apparmor.example; do
+    install -m644 "$source_dir/deploy/registry/$example" "$payload/usr/share/doc/codex-manager/registry/$example"
 done
 install -Dm644 "$packaging_dir/codex-manager-pilot@.service" \
     "$payload/usr/lib/systemd/system/codex-manager-pilot@.service"
@@ -33,7 +54,7 @@ install -Dm644 "$source_dir/LICENSE" \
 
 SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1795824000}
 export SOURCE_DATE_EPOCH
-find "$payload" -exec touch -d "@$SOURCE_DATE_EPOCH" {} +
+find "$payload" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 dpkg-deb --root-owner-group --build "$payload" "$build_dir"
 for archive in "$build_dir"/*.deb; do
     mv -T -- "$archive" "$output_dir/${archive##*/}"

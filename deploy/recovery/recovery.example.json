@@ -1,0 +1,24 @@
+{
+  "roots": [
+    {"kind": "registry", "path": "/var/lib/codex-manager-registry"},
+    {"kind": "projects", "path": "/srv/codex/projects"},
+    {"kind": "codex", "path": "/var/lib/codex-manager-project-agent"},
+    {"kind": "browser", "path": "/var/lib/codex-manager-browser"},
+    {"kind": "vault", "path": "/var/lib/codex-manager-sync"},
+    {"kind": "configuration", "path": "/etc/codex-manager"},
+    {"kind": "broker", "path": "/var/lib/codex-manager-proxmox"}
+  ],
+  "registry_database": "/var/lib/codex-manager-registry/registry.sqlite3",
+  "broker_database": "/var/lib/codex-manager-proxmox/resources.sqlite3",
+  "extra_accounts": [],
+  "units": [
+    "codex-manager-registry.service",
+    "codex-manager-registry-worker.service",
+    "codex-manager-browser.service",
+    "codex-manager-browser-egress.service",
+    "codex-manager-obsidian-sync.service",
+    "codex-manager-environments.socket",
+    "codex-manager-proxmox-expiry.timer",
+    "codex-manager-proxmox-expiry.service"
+  ]
+}
