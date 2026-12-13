@@ -1,6 +1,5 @@
 # Codex Manager
 
-[![Package](https://github.com/akinfold/codex-manager/actions/workflows/package.yml/badge.svg?branch=main)](https://github.com/akinfold/codex-manager/actions/workflows/package.yml)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 Codex Manager is a self-hosted tool for managing projects on a remote Codex host.
@@ -40,11 +39,10 @@ to inspect in Codex.
 ## Install the continuation pilot on Ubuntu 26.04 LTS
 
 Enable Ubuntu's `universe` repository for the `python3-websockets` dependency.
-Download the `.deb` and `SHA256SUMS` from the same [release](https://github.com/akinfold/codex-manager/releases)
-into an empty directory. Run these commands from that directory.
+Download and [verify the release files](packaging/README.Debian#verify-a-release-archive),
+then install the Debian package.
 
 ```sh
-sha256sum -c SHA256SUMS
 sudo apt install ./codex-manager_*_all.deb
 ```
 
@@ -68,12 +66,22 @@ rm -rf -- "$CODEX_MANAGER_STATE_DIR"
 unset CODEX_MANAGER_STATE_DIR
 ```
 
-GitHub Actions runs the tests, builds the Debian package, and checks that
-APT can install and remove it. Branch and pull request runs keep the package
-as a workflow artifact. A version tag also publishes a GitHub release with the
-package, installer archive, checksums, and signed provenance. Set the Debian version in
-[`packaging/control`](packaging/control) before tagging. For example,
-`0.1.0~pilot2` maps to `v0.1.0-pilot2`.
+Run the full release checks from a fresh checkout on a disposable Ubuntu 26.04
+LTS host with systemd. The suite needs an unprivileged account with
+non-interactive `sudo`. It checks recovery, Django configuration and migrations,
+then builds the archive and tests installing, starting, and purging the Debian
+package. Install the dependencies before running it.
+
+```sh
+sudo apt install acl age curl git libjs-jquery python3-cryptography python3-django python3-websockets python3-whitenoise
+./packaging/test-release /tmp/codex-manager-release
+```
+
+To prepare a release, set the Debian version in [`packaging/control`](packaging/control),
+check out the corresponding tag, and pass the tag as the second argument. For
+example, `0.1.0~rc1` maps to `v0.1.0-rc1`. The maintainer runs the suite on a
+dedicated build host, signs `SHA256SUMS`, and publishes the files to GitHub
+Releases after the checks pass. The build host needs no GitHub credentials.
 
 ## License
 

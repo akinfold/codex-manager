@@ -20,32 +20,29 @@ provisioning. The package does not download these tools during installation.
 
 ## Verify a release archive
 
-The release workflow publishes the `.deb`, a `.tar.gz` bundle, `manifest.json`,
-and `SHA256SUMS`. The bundle includes the same package, `install/` roles and
-bootstrap, `recovery/`, license, documentation, and a version and compatibility
-manifest with SHA-256 digests. The release tag for Debian version `0.1.0~rc1`
-is `v0.1.0-rc1`. Existing pilot tags and the `debian-package` CI artifact remain
-available.
+Download the `.deb`, `.tar.gz`, `manifest.json`, `SHA256SUMS`, and
+`SHA256SUMS.sig` from the same GitHub release. The archive contains the package,
+bootstrap roles, recovery tools, documentation, and compatibility manifest.
 
-Before extracting or running downloaded files, verify the GitHub signed build
-attestation with a current GitHub CLI. Replace `RELEASE.tar.gz` with the downloaded
-archive name:
+Save [`packaging/release-signers`](release-signers) from a trusted checkout outside
+the download directory. From the download directory, verify the signature and
+checksums. Substitute the absolute path to the signer list and the actual
+archive filename.
 
 ```sh
-gh attestation verify RELEASE.tar.gz -R akinfold/codex-manager \
-    --signer-workflow akinfold/codex-manager/.github/workflows/package.yml
+ssh-keygen -Y verify -f /absolute/path/to/release-signers \
+    -I codex-manager-release -n codex-manager-release \
+    -s SHA256SUMS.sig < SHA256SUMS
 sha256sum -c SHA256SUMS
-tar -xzf RELEASE.tar.gz
+tar -xzf codex-manager-0.1.0-rc1.tar.gz
 cd codex-manager-0.1.0-rc1
 sha256sum -c SHA256SUMS
 ```
 
-The outer checksum list covers the archive, package, and manifest. GitHub also
-attests these individual release files. Checksums detect corruption; the signed
-attestation establishes the repository and workflow identity. Follow
-[GitHub's artifact attestation guide](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
-and the [GitHub CLI verification reference](https://cli.github.com/manual/gh_attestation_verify)
-when verifying provenance.
+The signature authenticates the maintainer's checksum list. The outer list
+covers the archive, package, and manifest. Run extraction or installation only
+after the signature and outer checksums pass. For earlier pilot releases,
+follow their release notes.
 
 ## Install the registry
 

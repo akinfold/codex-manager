@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+    printf 'Usage: %s OUTPUT_DIRECTORY [TAG]\n' "$0" >&2
+    exit 2
+fi
+
+output=$(realpath -m -- "$1")
+tag=${2:-}
+source=$(git rev-parse --show-toplevel)
+cd "$source"
+if [[ "$output" == "$source" || "$output" == "$source/"* || -e "$output" ]]; then
+    echo 'Choose a new output directory outside the source checkout.' >&2
+    exit 2
+fi
+if [[ -n $(git status --porcelain --untracked-files=all --ignored=matching) ]]; then
+    echo 'Run this command from a clean checkout.' >&2
+    exit 2
+fi
+if [[ -n "$tag" ]]; then
+    version=$(sed -n 's/^Version: //p' packaging/control)
+    expected_tag="v${version/\~/-}"
+    if [[ "$tag" != "$expected_tag" ]] ||
+        [[ $(git rev-parse --verify "refs/tags/$tag^{commit}") != "$(git rev-parse HEAD)" ]]; then
+        printf 'Check out tag %s for package version %s.\n' "$expected_tag" "$version" >&2
+        exit 2
+    fi
+fi
+if [[ "$EUID" == 0 ]] || ! sudo -n true; then
+    echo 'Use an unprivileged user with non-interactive sudo on a disposable Ubuntu test host.' >&2
+    exit 2
+fi
+if dpkg-query -W codex-manager >/dev/null 2>&1 || sudo test -e /opt/codex-manager-registry ||
+    sudo test -e /var/lib/codex-manager-registry; then
+    echo 'Use a fresh host without an existing Codex Manager installation.' >&2
+    exit 2
+fi
+
+mkdir -p -- "$(dirname -- "$output")"
+staging=$(mktemp -d -- "$(dirname -- "$output")/.codex-manager-release.XXXXXXXX")
+trap 'rm -rf -- "$staging"' EXIT
+trap 'exit 1' HUP INT TERM
+
+printf 'Testing source %s\n' "$(git rev-parse HEAD)"
+/usr/bin/python3 -B -m unittest discover -s tests
+sudo -n /usr/bin/python3 -B -m unittest discover -s tests -p test_recovery.py
+(
+    export CODEX_MANAGER_STATE_DIR="$staging/django-state"
+    mkdir -m 700 -- "$CODEX_MANAGER_STATE_DIR"
+    umask 077
+    /usr/bin/python3 -c 'import secrets; print(secrets.token_urlsafe(64))' > "$CODEX_MANAGER_STATE_DIR/django-key"
+    settings=(--settings=codex_manager.registry.settings)
+    /usr/bin/python3 -B -m django collectstatic --noinput "${settings[@]}"
+    /usr/bin/python3 -B -m django check --deploy --fail-level WARNING "${settings[@]}"
+    /usr/bin/python3 -B -m django makemigrations --check --dry-run "${settings[@]}"
+    /usr/bin/python3 -B -m django test codex_manager.registry "${settings[@]}"
+)
+
+assets="$staging/assets"
+./packaging/build-release "$assets"
+shopt -s nullglob
+packages=("$assets"/codex-manager_*_all.deb)
+if [[ ${#packages[@]} -ne 1 ]]; then
+    echo 'The release must contain one Debian package.' >&2
+    exit 1
+fi
+if [[ -n "$tag" && $(dpkg-deb --field "${packages[0]}" Version) != "$version" ]]; then
+    echo 'The built package version does not match the release tag.' >&2
+    exit 1
+fi
+(cd "$assets" && sha256sum -c SHA256SUMS)
+bash packaging/check-package "${packages[0]}"
+bash tests/check-package "${packages[0]}"
+mv -T --update=none-fail -- "$assets" "$output"
+printf 'Verified release files: %s\n' "$output"
