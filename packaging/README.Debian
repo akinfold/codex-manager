@@ -32,11 +32,10 @@ archive filename.
 ```sh
 ssh-keygen -Y verify -f /absolute/path/to/release-signers \
     -I codex-manager-release -n codex-manager-release \
-    -s SHA256SUMS.sig < SHA256SUMS
-sha256sum -c SHA256SUMS
-tar -xzf codex-manager-0.1.0-rc1.tar.gz
-cd codex-manager-0.1.0-rc1
-sha256sum -c SHA256SUMS
+    -s SHA256SUMS.sig < SHA256SUMS &&
+    sha256sum -c SHA256SUMS &&
+    tar -xzf codex-manager-0.1.0-rc1.tar.gz &&
+    (cd codex-manager-0.1.0-rc1 && sha256sum -c SHA256SUMS)
 ```
 
 The signature authenticates the maintainer's checksum list. The outer list
